@@ -1,0 +1,39 @@
+# Installation and upgrades
+
+## Ubuntu package
+
+Build on the target Ubuntu release and architecture, or use a compatible build environment. Install build tools with `sudo apt install build-essential cmake dpkg-dev`. Start from a source checkout with the pinned JS8Core submodule initialized.
+
+Set `PACKAGE_VERSION` to the Debian package version you intend to use. The project does not assign a release version during Phase 1.
+
+```bash
+cmake -S . -B build-package -DCMAKE_BUILD_TYPE=Release \
+  -DJS8MODEM_PACKAGE_VERSION="${PACKAGE_VERSION:?Set PACKAGE_VERSION first}"
+cmake --build build-package --parallel 2
+(cd build-package && cpack -G DEB)
+sudo apt install ./build-package/js8modem_*.deb
+```
+
+Install only the intended package if the directory contains multiple .deb files. A local package install does not configure an APT repository.
+
+The package installs the executable in `/usr/bin`, the configuration in `/etc/js8modem/`, the systemd unit in `/usr/lib/systemd/system/`, and documentation in `/usr/share/doc/js8modem/`. Installation reloads systemd when available. It does not enable or start the service.
+
+## Service
+
+Phase 1 has no audio or rig integration. The service runs the idle headless engine and cannot transmit.
+
+```bash
+js8modem --config /etc/js8modem/js8modem.conf --check-config
+sudo systemctl start js8modem
+systemctl status js8modem
+journalctl -u js8modem
+sudo systemctl stop js8modem
+```
+
+Use `sudo systemctl enable js8modem` if you want it to start at boot.
+
+## Upgrade and removal
+
+Install a newer local package with `sudo apt install ./PACKAGE.deb`. The configuration is a Debian conffile, so dpkg preserves local changes according to its normal conffile handling. Stop the service before upgrading and start it again when ready.
+
+Use `sudo apt remove js8modem` to remove the package while retaining configuration. Use `sudo apt purge js8modem` to remove the package configuration as well.
