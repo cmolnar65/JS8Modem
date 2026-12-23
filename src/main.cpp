@@ -1,7 +1,9 @@
 #include "js8modem/config.hpp"
 #include "js8modem/log.hpp"
+#include "js8modem/hardware.hpp"
 #include <js8core/engine.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <filesystem>
@@ -15,7 +17,7 @@ void request_stop(int) { stopping = 1; }
 
 void help() {
   std::cout << "Usage\n  js8modem [--config PATH] [--check-config]\n"
-               "  js8modem --help\n\n"
+               "  js8modem --help | --list-audio | --list-rigs\n\n"
                "Default configuration /etc/js8modem/js8modem.conf\n"
                "--check-config  Validate configuration and exit without starting the engine.\n";
 }
@@ -35,14 +37,24 @@ js8modem::LogLevel convert_level(js8core::LogLevel level) {
 int main(int argc, char** argv) {
   std::filesystem::path config_path = "/etc/js8modem/js8modem.conf";
   bool check_only = false;
-  bool have_config = false;
+
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg = argv[i];
     if (arg == "--help" || arg == "-h") { help(); return 0; }
+    if (arg == "--list-audio" || arg == "--list-rigs") {
+      try {
+        const auto entries = arg == "--list-audio" ? js8modem::list_alsa_devices()
+                                                  : js8modem::list_hamlib_models();
+        for (const auto& entry : entries) std::cout << entry << '\n';
+        return 0;
+      } catch (const std::exception& error) {
+        std::cerr << "js8modem: " << error.what() << '\n';
+        return 1;
+      }
+    }
     if (arg == "--check-config") { check_only = true; continue; }
     if (arg == "--config" && i + 1 < argc && !std::string_view(argv[i + 1]).starts_with("--")) {
       config_path = argv[++i];
-      have_config = true;
       continue;
     }
     std::cerr << "Invalid argument: " << arg << "\nUse --help for usage.\n";
@@ -60,25 +72,43 @@ int main(int argc, char** argv) {
     std::signal(SIGTERM, request_stop);
     js8core::EngineConfig engine_config;
     engine_config.sample_rate_hz = config.sample_rate_hz;
+    engine_config.tx_output_rate_hz = config.sample_rate_hz;
+    auto capture_ready = std::make_shared<std::atomic<bool>>(false);
+    std::unique_ptr<js8core::AudioInput> input;
+    std::unique_ptr<js8core::AudioOutput> output;
+    std::unique_ptr<js8core::RigControl> rig;
+    if (config.audio_enabled) {
+      input = js8modem::make_alsa_input(config, logger, capture_ready);
+      if (config.rig_enabled) output = js8modem::make_alsa_output(config, logger);
+    }
+    if (config.rig_enabled) {
+      rig = js8modem::make_rig_control(js8modem::make_hamlib_device(config),
+                                      config.rig_poll_ms, config.reconnect_ms, logger, capture_ready);
+    }
+    std::atomic<bool> failed{false};
     js8core::EngineCallbacks callbacks;
     callbacks.on_log = [&logger](js8core::LogLevel level, std::string_view message) {
       logger.write(convert_level(level), message);
     };
-    callbacks.on_error = [&logger](std::string_view message) {
+    callbacks.on_error = [&logger, &failed](std::string_view message) {
+      failed.store(true);
       logger.write(js8modem::LogLevel::Error, message);
     };
-    // No platform adapters are supplied in Phase 1.
-    auto engine = js8core::make_engine(engine_config, std::move(callbacks), {});
-    engine->set_tx_ready(false);
+    js8core::EngineDependencies dependencies;
+    dependencies.audio_in = input.get();
+    dependencies.audio_out = output.get();
+    dependencies.rig = rig.get();
+    auto engine = js8core::make_engine(engine_config, std::move(callbacks), dependencies);
+    if (!output || !rig) engine->set_tx_ready(false);
     if (!engine->start()) {
       logger.write(js8modem::LogLevel::Error, "Could not start JS8Core");
       return 1;
     }
-    logger.write(js8modem::LogLevel::Info, "JS8Modem started with JS8Core; no audio or rig adapters, TX disabled");
-    while (!stopping) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    logger.write(js8modem::LogLevel::Info, "JS8Modem started");
+    while (!stopping && !failed.load()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     engine->stop();
     logger.write(js8modem::LogLevel::Info, "JS8Modem stopped");
-    return 0;
+    return failed.load() ? 1 : 0;
   } catch (const std::exception& error) {
     std::cerr << "js8modem: " << error.what() << '\n';
     return 1;

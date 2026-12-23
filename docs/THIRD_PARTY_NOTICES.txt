@@ -454,3 +454,11 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
+
+System libraries
+
+ALSA lib is distributed under LGPL-2.1-or-later.
+Upstream https://github.com/alsa-project/alsa-lib
+Hamlib's frontend and backend libraries are distributed under LGPL-2.1-or-later.
+Upstream https://github.com/Hamlib/Hamlib
+These libraries are dynamically linked from the operating system packages.

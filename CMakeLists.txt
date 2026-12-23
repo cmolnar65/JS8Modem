@@ -19,14 +19,36 @@ add_library(js8modem_support STATIC src/config.cpp src/log.cpp)
 target_include_directories(js8modem_support PUBLIC include)
 target_compile_features(js8modem_support PUBLIC cxx_std_20)
 
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
+pkg_check_modules(HAMLIB REQUIRED IMPORTED_TARGET hamlib)
+if(HAMLIB_VERSION VERSION_LESS 4.0 OR HAMLIB_VERSION VERSION_GREATER_EQUAL 5.0)
+  message(FATAL_ERROR "JS8Modem requires Hamlib 4.x")
+endif()
+
+add_library(js8modem_hardware STATIC src/alsa_audio.cpp src/hamlib_device.cpp src/rig_control.cpp)
+target_link_libraries(js8modem_hardware PUBLIC js8modem_support js8core::js8core
+  PRIVATE PkgConfig::ALSA PkgConfig::HAMLIB)
+
 add_executable(js8modem src/main.cpp)
-target_link_libraries(js8modem PRIVATE js8modem_support js8core::js8core)
+target_link_libraries(js8modem PRIVATE js8modem_hardware)
 
 option(JS8MODEM_BUILD_TESTS "Build focused offline JS8Modem tests" OFF)
 if(JS8MODEM_BUILD_TESTS)
   enable_testing()
   add_executable(js8modem-config-test tests/config_test.cpp)
   target_link_libraries(js8modem-config-test PRIVATE js8modem_support)
+  add_executable(js8modem-hamlib-test tests/hamlib_dummy_test.cpp)
+  target_link_libraries(js8modem-hamlib-test PRIVATE js8modem_hardware)
+  add_test(NAME hamlib-dummy COMMAND js8modem-hamlib-test)
+  add_executable(js8modem-rig-test tests/rig_test.cpp)
+  target_link_libraries(js8modem-rig-test PRIVATE js8modem_hardware)
+  add_test(NAME rig-simulation COMMAND js8modem-rig-test)
+  add_executable(js8modem-audio-test tests/audio_test.cpp)
+  target_link_libraries(js8modem-audio-test PRIVATE js8modem_hardware)
+  add_test(NAME audio-null COMMAND js8modem-audio-test)
+  set_tests_properties(audio-null PROPERTIES ENVIRONMENT
+    "ALSA_CONFIG_PATH=${CMAKE_CURRENT_SOURCE_DIR}/tests/alsa-null.conf")
   add_test(NAME config COMMAND js8modem-config-test "${CMAKE_CURRENT_BINARY_DIR}")
   add_test(NAME cli-help COMMAND js8modem --help)
   add_test(NAME cli-config COMMAND js8modem --config "${CMAKE_CURRENT_SOURCE_DIR}/config/js8modem.conf" --check-config)
@@ -35,7 +57,7 @@ endif()
 install(TARGETS js8modem RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES config/js8modem.conf DESTINATION /etc/js8modem)
 install(FILES packaging/systemd/js8modem.service DESTINATION lib/systemd/system)
-install(FILES README.md docs/INSTALL.md docs/CONFIGURATION.md docs/THIRD_PARTY_NOTICES.txt LICENSE
+install(FILES README.md docs/INSTALL.md docs/CONFIGURATION.md docs/HARDWARE.md docs/THIRD_PARTY_NOTICES.txt LICENSE
   DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/js8modem")
 
 install(FILES "${JS8MODEM_CORE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/js8modem" RENAME JS8Core-LICENSE)

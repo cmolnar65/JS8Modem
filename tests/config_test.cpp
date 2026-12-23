@@ -26,13 +26,21 @@ int main(int argc, char** argv) {
     for (const auto* invalid : {"sample_rate_hz=123", "sample_rate_hz=48000junk",
                                  "log_level=trace", "unknown=value", "missing equals",
                                  "log_level=info\nlog_level=debug",
-                                 "sample_rate_hz=12000\nsample_rate_hz=24000"}) {
+                                 "sample_rate_hz=12000\nsample_rate_hz=24000",
+                                 "audio_enabled=true", "rig_enabled=true", "rig_poll_ms=0",
+                                 "audio_enabled=yes", "reconnect_ms=1"}) {
       write(invalid);
       bool rejected = false;
       try { (void)js8modem::load_config(path); }
       catch (const std::runtime_error&) { rejected = true; }
       if (!rejected) throw std::runtime_error("Invalid configuration accepted");
     }
+    write("audio_enabled=true\naudio_input_device=radio_in\naudio_output_device=radio_out\n"
+          "rig_enabled=true\nrig_model=2\nrig_port=127.0.0.1:4532\nrig_poll_ms=500\nreconnect_ms=1000\n");
+    config = js8modem::load_config(path);
+    if (!config.audio_enabled || !config.rig_enabled || config.rig_port != "127.0.0.1:4532" ||
+        config.audio_input_device != "radio_in" || config.rig_poll_ms != 500)
+      throw std::runtime_error("Hardware settings not parsed");
     std::filesystem::remove(path);
     bool rejected = false;
     try { (void)js8modem::load_config(path); }

@@ -5,6 +5,7 @@ Description=JS8Modem headless JS8 modem
 Type=simple
 ExecStart=/usr/bin/js8modem --config /etc/js8modem/js8modem.conf
 DynamicUser=yes
+SupplementaryGroups=audio dialout
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

@@ -2,14 +2,14 @@
 
 JS8Modem is a standalone, headless Linux JS8 modem built in C++20 on the upstream JS8Core engine. Its intended role is to expose modem functions to external applications over a versioned TCP API.
 
-Phase 1 provides the build, configuration, logging, engine startup and shutdown, and Ubuntu Debian packaging. Audio, CAT/PTT, TCP service and message assembly are not yet implemented. The executable starts without hardware adapters and cannot transmit.
+Phase 2 adds ALSA audio and Hamlib CAT/PTT adapters with reconnection and safe PTT handling. Hardware is disabled by default. The TCP API and directed-message assembly remain future work.
 
 ## Build
 
 Use a source checkout with the `third_party/JS8Core` submodule initialized. The submodule pins JS8Core at `3d9fc41150a8b0225aa2abeca8fe5957cc0def2a`.
 
 ```bash
-sudo apt install build-essential cmake dpkg-dev
+sudo apt install build-essential cmake dpkg-dev file pkg-config libasound2-dev libhamlib-dev
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DJS8MODEM_BUILD_TESTS=ON
 cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
@@ -27,7 +27,9 @@ For an alternative source location, set `JS8MODEM_CORE_DIR` to the pinned JS8Cor
 
 Stop with Ctrl+C or SIGTERM. Logs go to standard error in UTC.
 
-See [installation](docs/INSTALL.md) for Debian packaging and systemd, and [configuration](docs/CONFIGURATION.md) for settings.
+Use `./build/js8modem --list-audio` and `./build/js8modem --list-rigs` to list available names and models. Offline tests use simulated hardware.
+
+See [hardware integration](docs/HARDWARE.md), [installation](docs/INSTALL.md) for Debian packaging and systemd, and [configuration](docs/CONFIGURATION.md) for settings.
 
 ## License
 
