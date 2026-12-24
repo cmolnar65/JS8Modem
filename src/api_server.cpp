@@ -7,6 +7,7 @@
 #include <arpa/inet.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
+#include <sys/random.h>
 #include <poll.h>
 #include <unistd.h>
 #include <atomic>
@@ -24,10 +25,29 @@
 #include <type_traits>
 #include <vector>
 #include <variant>
+#include <array>
 
 namespace js8modem {
 namespace {
 using json = nlohmann::json;
+const std::string& process_instance_id() {
+  static const std::string id = [] {
+    std::array<unsigned char, 16> bytes{};
+    std::size_t done = 0;
+    while (done < bytes.size()) {
+      const auto n = ::getrandom(bytes.data() + done, bytes.size() - done, 0);
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) throw std::runtime_error("Cannot create modem instance identifier");
+      done += static_cast<std::size_t>(n);
+    }
+    constexpr char hex[] = "0123456789abcdef";
+    std::string value;
+    value.reserve(bytes.size() * 2);
+    for (auto b : bytes) { value.push_back(hex[b >> 4]); value.push_back(hex[b & 15]); }
+    return value;
+  }();
+  return id;
+}
 const std::set<std::string> topics = {"RX.FRAME", "RX.ACTIVITY", "RX.SPOT", "RX.DIRECTED", "RX.INCOMPLETE", "RX.BUFFER",
   "TX.QUEUED", "TX.START", "TX.FRAME", "TX.END", "TX.CANCEL", "TX.ERROR"};
 
@@ -109,6 +129,10 @@ struct ApiServer::Impl {
   std::deque<TxRequest> tx_queue;
   std::set<std::string> tx_ids, cancel_ids;
   bool tx_stopping = false;
+  std::string tx_active_id;
+  std::string tx_phase;
+  std::uint64_t tx_generation = 0;
+  const std::string instance_id = process_instance_id();
   js8core::Js8Engine* engine = nullptr;
   RigControlAdapter* rig = nullptr;
   DirectedAssembler assembler;
@@ -141,6 +165,9 @@ struct ApiServer::Impl {
         if (tx_stopping && tx_queue.empty()) break;
         current = std::move(tx_queue.front());
         tx_queue.pop_front();
+        tx_active_id = current->id;
+        tx_phase = "starting";
+        ++tx_generation;
         lock.unlock();
         started_tx = false; frame_index = 0; built_frames.clear();
         try {
@@ -162,9 +189,16 @@ struct ApiServer::Impl {
           tx.audio_frequency_hz = current->frequency; tx.tx_delay_s = current->delay;
           tx.force_identify = current->force_identify; tx.force_data = current->force_data;
           if (!engine->transmit_message(tx)) throw std::runtime_error("core_rejected_transmission");
+          {
+            std::lock_guard state_lock(tx_mutex);
+            if (tx_phase != "cancelling" && !tx_stopping) tx_phase = "waiting";
+            ++tx_generation;
+          }
         } catch (const std::exception& e) {
+          { std::lock_guard state_lock(tx_mutex); tx_phase = "stopping"; ++tx_generation; }
           queue_event("TX.ERROR", {{"request_id", current->id}, {"reason", e.what()}});
           std::lock_guard lock(tx_mutex); tx_ids.erase(current->id); cancel_ids.erase(current->id);
+          tx_active_id.clear(); tx_phase.clear(); ++tx_generation;
           current.reset();
         }
         continue;
@@ -179,6 +213,7 @@ struct ApiServer::Impl {
         engine->stop_transmit();
         queue_event("TX.CANCEL", {{"request_id", current->id}, {"reason", shutdown ? "shutdown" : "requested"}});
         std::lock_guard lock(tx_mutex); tx_ids.erase(current->id); cancel_ids.erase(current->id);
+        tx_active_id.clear(); tx_phase.clear(); ++tx_generation;
         current.reset();
         continue;
       }
@@ -186,6 +221,10 @@ struct ApiServer::Impl {
         const auto now = std::chrono::steady_clock::now();
         if (!started_tx) {
           started_tx = true;
+          {
+            std::lock_guard state_lock(tx_mutex);
+            if (tx_phase != "cancelling" && !tx_stopping) { tx_phase = "transmitting"; ++tx_generation; }
+          }
           next_frame = now;
           queue_event("TX.START", {{"request_id", current->id}, {"started_at", utc_now()},
               {"frame_count", built_frames.size()}, {"remote_delivery", "unknown"}});
@@ -200,11 +239,13 @@ struct ApiServer::Impl {
         }
       }
       if (engine && !engine->is_transmitting()) {
+        { std::lock_guard state_lock(tx_mutex); if (tx_phase != "cancelling") tx_phase = "stopping"; ++tx_generation; }
         if (started_tx) queue_event("TX.END", {{"request_id", current->id}, {"ended_at", utc_now()},
             {"frames_started", frame_index}, {"frame_count", built_frames.size()},
             {"status", "modem_complete"}, {"remote_delivery", "unknown"}});
         else queue_event("TX.ERROR", {{"request_id", current->id}, {"reason", "transmission_ended_before_audio_start"}});
         std::lock_guard lock(tx_mutex); tx_ids.erase(current->id); cancel_ids.erase(current->id);
+        tx_active_id.clear(); tx_phase.clear(); ++tx_generation;
         current.reset();
         continue;
       }
@@ -268,7 +309,7 @@ struct ApiServer::Impl {
         enqueue(c, envelope("RESPONSE", id, {
           {"api_versions", {1}}, {"events", topics},
           {"requests", {"AUTH", "PING", "SUBSCRIBE", "UNSUBSCRIBE", "MODEM.GET_CAPABILITIES", "MODEM.GET_STATUS",
-            "TX.SEND", "TX.CANCEL", "RIG.GET_STATUS", "RIG.GET_FREQ", "RIG.SET_FREQ",
+            "TX.SEND", "TX.CANCEL", "TX.GET_STATUS", "RIG.GET_STATUS", "RIG.GET_FREQ", "RIG.SET_FREQ",
             "MODE.GET_SPEED", "MODE.SET_SPEED", "MODEM.GET_OFFSET", "MODEM.SET_OFFSET",
             "STATION.GET_CALLSIGN", "STATION.GET_GRID"}},
           {"directed_assembly", true}, {"transmission", config.tx_enabled},
@@ -286,6 +327,27 @@ struct ApiServer::Impl {
           ,{"tx_enabled", config.tx_enabled}, {"tx_queued", [this] { std::lock_guard lock(tx_mutex); return tx_queue.size(); }()},
           {"mode_speeds", mode_names(speed_mask.load())}, {"tx_audio_frequency_hz", config.tx_audio_frequency_hz}
         }));
+      } else if (type == "TX.GET_STATUS") {
+        json status;
+        {
+          std::lock_guard lock(tx_mutex);
+          json queued = json::array();
+          for (const auto& tx : tx_queue) queued.push_back(tx.id);
+          const bool running = engine_running.load();
+          const bool available = running && engine && !tx_stopping;
+          const bool core_tx = available && engine->is_transmitting();
+          const bool idle = available && tx_active_id.empty() && tx_queue.empty() && !core_tx;
+          const std::string state = !available ? "unavailable" :
+              !tx_active_id.empty() ? tx_phase : core_tx ? "untracked" : !tx_queue.empty() ? "queued" : "idle";
+          json active_tx = nullptr;
+          if (!tx_active_id.empty()) active_tx = {{"request_id", tx_active_id}, {"phase", tx_phase}};
+          status = {{"instance_id", instance_id}, {"generation", tx_generation},
+                    {"state", state}, {"idle", idle}, {"engine_running", running},
+                    {"core_transmitting", available ? json(core_tx) : json(nullptr)},
+                    {"tx_enabled", config.tx_enabled}, {"stopping", tx_stopping},
+                    {"active", active_tx}, {"queued_request_ids", std::move(queued)}};
+        }
+        enqueue(c, envelope("RESPONSE", id, status));
       } else if (type == "RIG.GET_STATUS" || type == "RIG.GET_FREQ") {
         const auto state = rig ? rig->snapshot() : js8core::RigState{};
         if (type == "RIG.GET_FREQ") enqueue(c, envelope("RESPONSE", id,
@@ -342,7 +404,7 @@ struct ApiServer::Impl {
           std::lock_guard lock(tx_mutex);
           if (tx_ids.contains(tx.id)) { error("duplicate_request_id", "request_id is already queued or active"); return; }
           if (tx_queue.size() >= static_cast<std::size_t>(config.tx_queue_limit)) { error("tx_queue_full", "Transmission queue is full"); return; }
-          tx_ids.insert(tx.id); tx_queue.push_back(tx);
+          tx_ids.insert(tx.id); tx_queue.push_back(tx); ++tx_generation;
         }
         std::size_t position = 0;
         { std::lock_guard lock(tx_mutex); position = tx_queue.size(); }
@@ -358,9 +420,13 @@ struct ApiServer::Impl {
         {
           std::lock_guard lock(tx_mutex);
           for (auto it = tx_queue.begin(); it != tx_queue.end(); ++it) if (it->id == request_id) {
-            tx_queue.erase(it); tx_ids.erase(request_id); found = true; was_queued = true; break;
+            tx_queue.erase(it); tx_ids.erase(request_id); ++tx_generation; found = true; was_queued = true; break;
           }
-          if (!found && tx_ids.contains(request_id)) { cancel_ids.insert(request_id); found = true; }
+          if (!found && tx_ids.contains(request_id)) {
+            cancel_ids.insert(request_id);
+            if (tx_active_id == request_id) tx_phase = "cancelling";
+            ++tx_generation; found = true;
+          }
         }
         if (!found) { error("unknown_request_id", "No queued or active transmission has this request_id"); return; }
         if (was_queued) queue_event("TX.CANCEL", {{"request_id", request_id}, {"reason", "requested_before_start"}});
@@ -565,8 +631,10 @@ void ApiServer::stop() {
   {
     std::lock_guard lock(s.tx_mutex);
     s.tx_stopping = true;
+    if (!s.tx_active_id.empty()) s.tx_phase = "cancelling";
     s.tx_queue.clear();
     s.cancel_ids.insert(s.tx_ids.begin(), s.tx_ids.end());
+    ++s.tx_generation;
   }
   s.tx_ready.notify_all();
   if (s.tx_worker.joinable()) s.tx_worker.join();
@@ -577,7 +645,10 @@ void ApiServer::stop() {
   close_fd(s.wake);
 }
 
-void ApiServer::set_engine_running(bool running) { impl_->engine_running.store(running); }
+void ApiServer::set_engine_running(bool running) {
+  std::lock_guard lock(impl_->tx_mutex);
+  if (impl_->engine_running.load() != running) { impl_->engine_running.store(running); ++impl_->tx_generation; }
+}
 void ApiServer::set_runtime(js8core::Js8Engine* engine, RigControlAdapter* rig) {
   impl_->engine = engine;
   impl_->rig = rig;

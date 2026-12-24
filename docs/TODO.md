@@ -34,13 +34,23 @@ relevant changes.
 
 ## Outstanding verification
 
-- [ ] Verify JS8Net-style waterfall colors and adaptive noise-floor scaling on
-  KO4YAW, including quiet conditions and strong signals. Confirm the spectrum
-  remains readable across input levels. The browser monitor was installed and
-  reported running on KO4YAW; this palette update remains unverified.
+- [ ] When authorized, add and run focused `TX.GET_STATUS` coverage for
+  authentication and capability discovery; instance stability on reconnect and
+  change after process restart; queued-to-active handoff; waiting, transmitting,
+  cancellation, completion, failure, shutdown and concurrent requests. Verify
+  snapshot consistency, unavailable and untracked states, and that no message
+  text or credentials are returned. Exercise old clients and servers.
+- [ ] Verify on KO4YAW and with the BBS that a disconnect during pending or
+  active TX holds correctly, reconnection and restart are identified, and the
+  BBS applies its own configurable recovery delay. Check delayed PTT release,
+  offline rig, concurrent producers and uncertain earlier outcomes. Do not
+  treat modem completion or a status snapshot as remote-delivery confirmation.
 
-- [ ] Build the browser monitor on a provisioned host and add/run focused
-  regression checks when authorized: configuration and CIDR validation,
+- [ ] Verify waterfall scaling across quiet conditions and strong signals and
+  confirm the spectrum remains readable at different input levels. The palette
+  update was installed on KO4YAW and the user reported the colors look better.
+
+- [ ] Add and run focused browser monitor regression checks when authorized: configuration and CIDR validation,
   default-disabled and loopback behavior, permitted and denied client networks,
   request bounds, slow clients, and read-only endpoints.
 - [ ] Verify spectrum and waterfall frequency scale, dial frequency and runtime

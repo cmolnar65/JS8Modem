@@ -38,6 +38,7 @@ The `id` may be a string, integer or null. Events have a null ID.
 | MODEM.GET_STATUS | `{}` | Engine and API state, hardware flags, uptime, queue and frame counters |
 | TX.SEND | See below | Queue a message using a correlation `request_id` |
 | TX.CANCEL | `{"request_id":"..."}` | Cancel a queued or active request |
+| TX.GET_STATUS | `{}` | Instance and consistent managed TX workload snapshot |
 | RIG.GET_STATUS | `{}` | Latest online state, frequencies, mode and PTT state |
 | RIG.GET_FREQ | `{}` | Latest receive frequency |
 | RIG.SET_FREQ | `{"frequency_hz":7078000}` | Queue a rig frequency change |
@@ -185,6 +186,81 @@ cancellation removes the request before start.
 that hardware has settled. Query rig status to read the latest reported state.
 Mode and offset changes apply to the current process and are restored from
 configuration after restart. Capability discovery reports whether TX is enabled.
+
+## TX recovery status
+
+`TX.GET_STATUS` is a read-only version-1 request. It follows the same access
+and authentication rules as other requests, and is advertised by
+`MODEM.GET_CAPABILITIES`. Existing `MODEM.GET_STATUS` fields, including
+`tx_queued`, and the TX lifecycle events retain their existing meanings. Older
+servers do not advertise this request; clients must treat its absence or an error
+as unknown status rather than infer idleness from `tx_queued` and PTT.
+
+```json
+{"version":1,"type":"TX.GET_STATUS","id":"tx-status-1","payload":{}}
+```
+
+A response payload has this shape (the instance ID is an example):
+
+```json
+{
+  "instance_id": "0123456789abcdef0123456789abcdef",
+  "generation": 18,
+  "state": "waiting",
+  "idle": false,
+  "engine_running": true,
+  "core_transmitting": true,
+  "tx_enabled": true,
+  "stopping": false,
+  "active": {"request_id": "bbs-42", "phase": "waiting"},
+  "queued_request_ids": ["bbs-43"]
+}
+```
+
+`instance_id` is a randomly generated 128-bit identifier, encoded as 32 hex
+characters. It is stable for the lifetime of the JS8Modem process, including an
+API client reconnect, and changes with overwhelming probability when the
+process restarts. `generation` is a process-local counter incremented for
+tracked workload, phase, engine-running and shutdown transitions. It is not a
+clock, durable sequence, lease, or guarantee that no unobserved core transition
+occurred between reads.
+
+`active` is null or contains the request ID and the worker's last observed
+phase: `starting` (removed from the queue and being prepared), `waiting`
+(accepted by the core; audio start has not yet been observed), `transmitting`
+(audio start was observed), `cancelling` (cancellation or shutdown requested),
+or `stopping` (the worker is finalizing a completed or failed request).
+`queued_request_ids` contains all waiting request IDs in FIFO order, without
+message text. `state` is the active phase when active, `queued` when there is
+only queued work, `untracked` when the core reports TX active without a
+tracked active request, `idle` when no tracked work or core TX is observed, or
+`unavailable` when the engine is not running or the API is stopping. If
+unavailable, the active and queued fields may still contain work. `idle` is true
+only for `state="idle"`; it does not mean TX is enabled or ready to accept a
+request. `core_transmitting` is a sampled core TX flag, or null when unavailable.
+
+The active request, phase, queued IDs, generation and engine-running state are
+captured under the same lock used for workload transitions. The core TX flag is
+sampled while that lock is held, but is maintained independently by JS8Core.
+A phase reflects the worker's latest observation and can lag the hardware or
+core state; any active phase must be treated as non-idle. Once the lock is
+released a request can arrive or a state can change immediately, even before the
+response reaches a client. A client requiring exclusive idle time must
+coordinate all TX producers; this read does not reserve the transmitter.
+
+`idle` means only that no JS8Modem-managed work or core TX was observed at the
+snapshot. PTT and radio operations are asynchronous; it does **not** confirm
+that physical PTT is off or that an unkey has completed. `RIG.GET_STATUS`
+reports the latest rig observation separately, which can be stale or unavailable
+and is not atomic with this snapshot. Neither API guarantees hardware safety
+against other rig controllers. Clients must apply their own recovery policy and
+handle unknown or unavailable conditions conservatively.
+
+A changed instance ID does not say whether an earlier request was transmitted,
+completed, or received remotely. Request IDs are retained only while queued or
+active and can be reused after completion. Absence from a snapshot is not a
+receipt, replay decision, or proof of non-transmission. No message text,
+credentials, or tokens are included in this status.
 
 ## Browser monitor
 
