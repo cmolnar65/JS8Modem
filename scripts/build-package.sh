@@ -18,7 +18,28 @@ if [[ ! "${PACKAGE_VERSION}" =~ ^[0-9][A-Za-z0-9.+~-]*$ ]]; then
   exit 2
 fi
 
-for tool in cmake cpack; do
+# Prefer an explicitly selected Hamlib metadata directory. Otherwise, if the
+# default pkg-config resolution finds Hamlib 5, look for an installed distro
+# Hamlib 4 under /usr/lib (excluding /usr/local, which often holds Hamlib 5).
+if [[ -z "${JS8MODEM_HAMLIB_PKGCONFIG_DIR:-}" ]] && command -v pkg-config >/dev/null 2>&1; then
+  selected_version="$(pkg-config --modversion hamlib 2>/dev/null || true)"
+  if [[ ! "$selected_version" =~ ^4\. ]]; then
+    for candidate in /usr/lib/pkgconfig /usr/lib/*/pkgconfig; do
+      [[ -f "$candidate/hamlib.pc" ]] || continue
+      candidate_version="$(PKG_CONFIG_PATH="$candidate" PKG_CONFIG_LIBDIR="$candidate" pkg-config --modversion hamlib 2>/dev/null || true)"
+      if [[ "$candidate_version" =~ ^4\. ]]; then
+        JS8MODEM_HAMLIB_PKGCONFIG_DIR="$candidate"
+        if [[ -z "${BUILD_DIR:-}" ]]; then
+          build_dir="$repo_root/build-package-hamlib4"
+        fi
+        echo "Using Hamlib $candidate_version from $candidate"
+        break
+      fi
+    done
+  fi
+fi
+
+for tool in cmake cpack pkg-config; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "Required tool not found: $tool" >&2
     exit 2
