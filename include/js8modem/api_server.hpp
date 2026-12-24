@@ -19,7 +19,10 @@ class ApiServer {
   void start();
   void stop();
   void set_engine_running(bool running);
-  void set_runtime(js8core::Js8Engine* engine, RigControlAdapter* rig);
+  void set_runtime(js8core::Js8Engine* engine, RigControlAdapter* rig,
+                   std::shared_ptr<std::atomic<bool>> capture_ready = {},
+                   std::shared_ptr<std::atomic<bool>> vox_tx_active = {},
+                   std::shared_ptr<std::atomic<std::int64_t>> last_capture = {});
   void publish(const js8core::events::Decoded& frame) noexcept;
   void publish(const js8core::events::Js880Decoded& frame) noexcept;
   bool running() const;

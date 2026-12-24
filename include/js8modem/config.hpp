@@ -39,6 +39,9 @@ struct Config {
   int monitor_port = 18083;
   std::string monitor_allow = "127.0.0.1/32";
   bool tx_enabled = false;
+  std::string tx_ptt_mode = "hamlib";
+  int vox_lead_ms = 300;
+  std::uint64_t vox_frequency_hz = 0;
   int tx_queue_limit = 16;
   std::string station_callsign;
   std::string station_grid;

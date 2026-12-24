@@ -5,11 +5,25 @@
 #include <js8core/audio.hpp>
 #include <js8core/rig.hpp>
 #include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace js8modem {
+
+inline std::int64_t capture_clock_ms() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+inline bool vox_capture_fresh(const std::shared_ptr<std::atomic<bool>>& ready,
+                              const std::shared_ptr<std::atomic<std::int64_t>>& last_capture) {
+  if (!ready || !last_capture || !ready->load()) return false;
+  const auto last = last_capture->load();
+  const auto now = capture_clock_ms();
+  return last > 0 && now >= last && now - last <= 2000;
+}
 
 // All device operations are performed by the rig worker.
 class RigDevice {
@@ -35,8 +49,13 @@ std::unique_ptr<RigControlAdapter> make_rig_control(
     std::shared_ptr<std::atomic<bool>> capture_ready = {}, int ptt_settle_ms = 250);
 std::unique_ptr<RigDevice> make_hamlib_device(const Config& config);
 std::unique_ptr<js8core::AudioInput> make_alsa_input(
-    const Config& config, Logger& logger, std::shared_ptr<std::atomic<bool>> capture_ready = {});
-std::unique_ptr<js8core::AudioOutput> make_alsa_output(const Config& config, Logger& logger);
+    const Config& config, Logger& logger, std::shared_ptr<std::atomic<bool>> capture_ready = {},
+    std::shared_ptr<std::atomic<std::int64_t>> last_capture = {});
+std::unique_ptr<js8core::AudioOutput> make_alsa_output(
+    const Config& config, Logger& logger,
+    std::shared_ptr<std::atomic<bool>> capture_ready = {},
+    std::shared_ptr<std::atomic<bool>> vox_tx_active = {},
+    std::shared_ptr<std::atomic<std::int64_t>> last_capture = {});
 std::vector<std::string> list_alsa_devices();
 std::vector<std::string> list_hamlib_models();
 

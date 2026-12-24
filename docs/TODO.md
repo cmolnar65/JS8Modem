@@ -34,6 +34,16 @@ relevant changes.
 
 ## Outstanding verification
 
+- [ ] When authorized, add and run focused VOX checks for config defaults and
+  validation, legacy Hamlib operation, capture readiness and loss, playback
+  failure, VOX pre-frame tone and timing, cancellation, shutdown, and API and
+  browser reporting of unknown physical PTT and operator-set frequency.
+- [ ] Build and verify with the actual SignaLink and FTM-150R: identify the
+  audio devices and existing cabling, verify ownership, radio mode and DATA
+  band, measure VOX lead and release, levels/deviation, and decode with an
+  independent receiver. Verify failures and restarts do not accidentally key
+  the radio. The 300 ms lead is an initial value, not production-verified.
+
 - [ ] When authorized, add and run focused `TX.GET_STATUS` coverage for
   authentication and capability discovery; instance stability on reconnect and
   change after process restart; queued-to-active handoff; waiting, transmitting,

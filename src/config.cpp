@@ -131,6 +131,17 @@ Config load_config(const std::filesystem::path& path) {
     else if (key == "monitor_port") config.monitor_port = integer(1, 65535);
     else if (key == "monitor_allow") config.monitor_allow = value;
     else if (key == "tx_enabled") config.tx_enabled = boolean();
+    else if (key == "tx_ptt_mode") {
+      if (value != "hamlib" && value != "vox") fail("tx_ptt_mode must be hamlib or vox");
+      config.tx_ptt_mode = value;
+    }
+    else if (key == "vox_lead_ms") config.vox_lead_ms = integer(0, 5000);
+    else if (key == "vox_frequency_hz") {
+      std::uint64_t frequency = 0;
+      const auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), frequency);
+      if (value.empty() || ec != std::errc{} || end != value.data() + value.size()) fail("Invalid vox_frequency_hz");
+      config.vox_frequency_hz = frequency;
+    }
     else if (key == "tx_queue_limit") config.tx_queue_limit = integer(1, 256);
     else if (key == "station_callsign") config.station_callsign = value;
     else if (key == "station_grid") config.station_grid = value;
@@ -183,9 +194,12 @@ Config load_config(const std::filesystem::path& path) {
     throw std::runtime_error("Non-loopback API binding requires an api_token of at least 16 characters");
   if (!config.api_token.empty() && config.api_token.size() < 16)
     throw std::runtime_error("api_token must be empty or at least 16 characters");
+  if (config.tx_ptt_mode == "vox" && config.rig_enabled)
+    throw std::runtime_error("VOX mode requires rig_enabled=false; mixed CAT and VOX is not supported");
   if (config.tx_enabled) {
     if (!config.api_enabled) throw std::runtime_error("tx_enabled requires api_enabled");
-    if (!config.audio_enabled || !config.rig_enabled) throw std::runtime_error("tx_enabled requires configured audio and rig hardware");
+    if (!config.audio_enabled || (config.tx_ptt_mode == "hamlib" && !config.rig_enabled))
+      throw std::runtime_error("tx_enabled requires audio and, for Hamlib mode, rig hardware");
     if (config.station_callsign.empty() || config.station_grid.empty()) throw std::runtime_error("tx_enabled requires station_callsign and station_grid");
     if (config.station_callsign.size() > 10 || (config.station_grid.size() != 4 && config.station_grid.size() != 6 && config.station_grid.size() != 8 && config.station_grid.size() != 10))
       throw std::runtime_error("Invalid station identity for transmission");

@@ -89,7 +89,9 @@ struct BrowserMonitor::Impl {
     json frequency = nullptr;
     if (rig) { const auto state = rig->snapshot(); if (state.online) frequency = state.rx_frequency; }
     return json{{"traffic", traffic}, {"logs", logs}, {"spectrum", spec},
-                {"rig_frequency_hz", frequency}, {"tx_offset_hz", api ? api->tx_offset() : config.tx_audio_frequency_hz}}.dump();
+                {"rig_frequency_hz", frequency}, {"tx_ptt_mode", config.tx_ptt_mode},
+                {"configured_frequency_hz", config.tx_ptt_mode == "vox" && config.vox_frequency_hz ? json(config.vox_frequency_hz) : json(nullptr)},
+                {"tx_offset_hz", api ? api->tx_offset() : config.tx_audio_frequency_hz}}.dump();
   }
   static void reply(int fd, const char* code, const char* type, const std::string& body) {
     std::string out = std::string("HTTP/1.1 ") + code + "\r\nContent-Type: " + type +

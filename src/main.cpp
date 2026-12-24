@@ -81,12 +81,17 @@ int main(int argc, char** argv) {
     if (config.mode_speeds.find('B') != std::string::npos) engine_config.submodes |= 2;
     if (config.mode_speeds.find('E') != std::string::npos) engine_config.submodes |= 4;
     auto capture_ready = std::make_shared<std::atomic<bool>>(false);
+    auto vox_tx_active = std::make_shared<std::atomic<bool>>(false);
+    auto last_capture = std::make_shared<std::atomic<std::int64_t>>(0);
     std::unique_ptr<js8core::AudioInput> input;
     std::unique_ptr<js8core::AudioOutput> output;
     std::unique_ptr<js8modem::RigControlAdapter> rig;
     if (config.audio_enabled) {
-      input = js8modem::make_alsa_input(config, logger, capture_ready);
+      input = js8modem::make_alsa_input(config, logger, capture_ready,
+          config.tx_ptt_mode == "vox" ? last_capture : nullptr);
       if (config.rig_enabled) output = js8modem::make_alsa_output(config, logger);
+      else if (config.tx_enabled && config.tx_ptt_mode == "vox")
+        output = js8modem::make_alsa_output(config, logger, capture_ready, vox_tx_active, last_capture);
     }
     if (config.rig_enabled) {
       rig = js8modem::make_rig_control(js8modem::make_hamlib_device(config),
@@ -119,7 +124,11 @@ int main(int argc, char** argv) {
     dependencies.audio_out = output.get();
     dependencies.rig = rig.get();
     auto engine = js8core::make_engine(engine_config, std::move(callbacks), dependencies);
-    if (!output || !rig) engine->set_tx_ready(false);
+    if (config.tx_ptt_mode == "vox" && output) {
+      engine->set_vox_lead_ms(config.vox_lead_ms);
+      // This permits audio generation; it is not radio PTT feedback.
+      engine->set_tx_ready(true);
+    } else if (!output || !rig) engine->set_tx_ready(false);
     if (!engine->start()) {
       logger.write(js8modem::LogLevel::Error, "Could not start JS8Core");
       return 1;
@@ -131,7 +140,7 @@ int main(int argc, char** argv) {
       logger.write(js8modem::LogLevel::Info, "Browser monitor listening on " + config.monitor_bind + ":" + std::to_string(config.monitor_port));
     }
     if (api) {
-      api->set_runtime(engine.get(), rig.get());
+      api->set_runtime(engine.get(), rig.get(), capture_ready, vox_tx_active, last_capture);
       api->start();
       api->set_engine_running(true);
     }

@@ -135,6 +135,9 @@ struct ApiServer::Impl {
   const std::string instance_id = process_instance_id();
   js8core::Js8Engine* engine = nullptr;
   RigControlAdapter* rig = nullptr;
+  std::shared_ptr<std::atomic<bool>> capture_ready;
+  std::shared_ptr<std::atomic<bool>> vox_tx_active;
+  std::shared_ptr<std::atomic<std::int64_t>> last_capture;
   DirectedAssembler assembler;
   std::vector<Client> clients;
   std::chrono::steady_clock::time_point started;
@@ -188,6 +191,18 @@ struct ApiServer::Impl {
           tx.selected_call = current->selected_call; tx.submode = current->mode;
           tx.audio_frequency_hz = current->frequency; tx.tx_delay_s = current->delay;
           tx.force_identify = current->force_identify; tx.force_data = current->force_data;
+          if (config.tx_ptt_mode == "vox") {
+            {
+              std::lock_guard state_lock(tx_mutex);
+              // Let the ordinary cancellation path handle requests cancelled
+              // while their frames were being prepared, before emitting audio.
+              if (tx_stopping || cancel_ids.contains(current->id)) continue;
+            }
+            if (!vox_capture_fresh(capture_ready, last_capture) || !vox_tx_active)
+              throw std::runtime_error("audio_capture_not_ready");
+            vox_tx_active->store(true);
+            if (!vox_capture_fresh(capture_ready, last_capture)) throw std::runtime_error("audio_capture_not_ready");
+          }
           if (!engine->transmit_message(tx)) throw std::runtime_error("core_rejected_transmission");
           {
             std::lock_guard state_lock(tx_mutex);
@@ -195,6 +210,7 @@ struct ApiServer::Impl {
             ++tx_generation;
           }
         } catch (const std::exception& e) {
+          if (config.tx_ptt_mode == "vox" && vox_tx_active) vox_tx_active->store(false);
           { std::lock_guard state_lock(tx_mutex); tx_phase = "stopping"; ++tx_generation; }
           queue_event("TX.ERROR", {{"request_id", current->id}, {"reason", e.what()}});
           std::lock_guard lock(tx_mutex); tx_ids.erase(current->id); cancel_ids.erase(current->id);
@@ -211,6 +227,7 @@ struct ApiServer::Impl {
       }
       if ((cancel || shutdown) && engine) {
         engine->stop_transmit();
+        if (config.tx_ptt_mode == "vox" && vox_tx_active) vox_tx_active->store(false);
         queue_event("TX.CANCEL", {{"request_id", current->id}, {"reason", shutdown ? "shutdown" : "requested"}});
         std::lock_guard lock(tx_mutex); tx_ids.erase(current->id); cancel_ids.erase(current->id);
         tx_active_id.clear(); tx_phase.clear(); ++tx_generation;
@@ -239,6 +256,7 @@ struct ApiServer::Impl {
         }
       }
       if (engine && !engine->is_transmitting()) {
+        if (config.tx_ptt_mode == "vox" && vox_tx_active) vox_tx_active->store(false);
         { std::lock_guard state_lock(tx_mutex); if (tx_phase != "cancelling") tx_phase = "stopping"; ++tx_generation; }
         if (started_tx) queue_event("TX.END", {{"request_id", current->id}, {"ended_at", utc_now()},
             {"frames_started", frame_index}, {"frame_count", built_frames.size()},
@@ -312,7 +330,7 @@ struct ApiServer::Impl {
             "TX.SEND", "TX.CANCEL", "TX.GET_STATUS", "RIG.GET_STATUS", "RIG.GET_FREQ", "RIG.SET_FREQ",
             "MODE.GET_SPEED", "MODE.SET_SPEED", "MODEM.GET_OFFSET", "MODEM.SET_OFFSET",
             "STATION.GET_CALLSIGN", "STATION.GET_GRID"}},
-          {"directed_assembly", true}, {"transmission", config.tx_enabled},
+          {"directed_assembly", true}, {"transmission", config.tx_enabled}, {"tx_ptt_mode", config.tx_ptt_mode},
           {"mode_speeds", mode_names(speed_mask.load())}
         }));
       } else if (type == "MODEM.GET_STATUS") {
@@ -324,7 +342,7 @@ struct ApiServer::Impl {
           {"uptime_seconds", uptime}, {"clients", clients_count.load()},
           {"connections_accepted", accepted.load()}, {"decoded_frames", frames.load()},
           {"dropped_frames", dropped.load()}
-          ,{"tx_enabled", config.tx_enabled}, {"tx_queued", [this] { std::lock_guard lock(tx_mutex); return tx_queue.size(); }()},
+          ,{"tx_enabled", config.tx_enabled}, {"tx_ptt_mode", config.tx_ptt_mode}, {"tx_queued", [this] { std::lock_guard lock(tx_mutex); return tx_queue.size(); }()},
           {"mode_speeds", mode_names(speed_mask.load())}, {"tx_audio_frequency_hz", config.tx_audio_frequency_hz}
         }));
       } else if (type == "TX.GET_STATUS") {
@@ -345,12 +363,25 @@ struct ApiServer::Impl {
                     {"state", state}, {"idle", idle}, {"engine_running", running},
                     {"core_transmitting", available ? json(core_tx) : json(nullptr)},
                     {"tx_enabled", config.tx_enabled}, {"stopping", tx_stopping},
-                    {"active", active_tx}, {"queued_request_ids", std::move(queued)}};
+                    {"active", active_tx}, {"queued_request_ids", std::move(queued)},
+                    {"tx_ptt_mode", config.tx_ptt_mode}};
+          if (config.tx_ptt_mode == "vox") {
+            status["physical_ptt"] = nullptr;
+            status["configured_frequency_hz"] = config.vox_frequency_hz ? json(config.vox_frequency_hz) : json(nullptr);
+            status["capture_ready"] = vox_capture_fresh(capture_ready, last_capture);
+          }
         }
         enqueue(c, envelope("RESPONSE", id, status));
       } else if (type == "RIG.GET_STATUS" || type == "RIG.GET_FREQ") {
         const auto state = rig ? rig->snapshot() : js8core::RigState{};
-        if (type == "RIG.GET_FREQ") enqueue(c, envelope("RESPONSE", id,
+        if (config.tx_ptt_mode == "vox") {
+          json result = {{"online", false}, {"ptt", nullptr}, {"ptt_source", "unavailable"},
+                         {"frequency_source", config.vox_frequency_hz ? "configured" : "unavailable"},
+                         {"configured_frequency_hz", config.vox_frequency_hz ? json(config.vox_frequency_hz) : json(nullptr)}};
+          if (type == "RIG.GET_FREQ") result["frequency_hz"] = nullptr;
+          else { result["rx_frequency_hz"] = nullptr; result["tx_frequency_hz"] = nullptr; result["mode"] = "unknown"; }
+          enqueue(c, envelope("RESPONSE", id, result));
+        } else if (type == "RIG.GET_FREQ") enqueue(c, envelope("RESPONSE", id,
             {{"online", state.online}, {"frequency_hz", state.online ? json(state.rx_frequency) : json(nullptr)}}));
         else enqueue(c, envelope("RESPONSE", id, {{"online", state.online},
           {"rx_frequency_hz", state.online ? json(state.rx_frequency) : json(nullptr)},
@@ -649,9 +680,15 @@ void ApiServer::set_engine_running(bool running) {
   std::lock_guard lock(impl_->tx_mutex);
   if (impl_->engine_running.load() != running) { impl_->engine_running.store(running); ++impl_->tx_generation; }
 }
-void ApiServer::set_runtime(js8core::Js8Engine* engine, RigControlAdapter* rig) {
+void ApiServer::set_runtime(js8core::Js8Engine* engine, RigControlAdapter* rig,
+                            std::shared_ptr<std::atomic<bool>> capture_ready,
+                            std::shared_ptr<std::atomic<bool>> vox_tx_active,
+                            std::shared_ptr<std::atomic<std::int64_t>> last_capture) {
   impl_->engine = engine;
   impl_->rig = rig;
+  impl_->capture_ready = std::move(capture_ready);
+  impl_->vox_tx_active = std::move(vox_tx_active);
+  impl_->last_capture = std::move(last_capture);
   int mask = 0;
   std::size_t start = 0;
   while (start <= impl_->config.mode_speeds.size()) {

@@ -56,8 +56,10 @@ std::size_t buffer_frames(const js8core::AudioStreamParams& params) {
 
 class AlsaInput final : public js8core::AudioInput {
  public:
-  AlsaInput(Config config, Logger& logger, std::shared_ptr<std::atomic<bool>> ready)
-      : config_(std::move(config)), logger_(logger), ready_(std::move(ready)) {}
+  AlsaInput(Config config, Logger& logger, std::shared_ptr<std::atomic<bool>> ready,
+            std::shared_ptr<std::atomic<std::int64_t>> last_capture)
+      : config_(std::move(config)), logger_(logger), ready_(std::move(ready)),
+        last_capture_(std::move(last_capture)) {}
   ~AlsaInput() override { stop(); }
   bool start(const js8core::AudioStreamParams& params, js8core::AudioInputHandler frames,
              js8core::AudioErrorHandler error) override {
@@ -76,6 +78,7 @@ class AlsaInput final : public js8core::AudioInput {
   void stop() override {
     running_.store(false);
     if (ready_) ready_->store(false);
+    if (last_capture_) last_capture_->store(0);
     wake_.notify_all();
     if (worker_.joinable()) worker_.join();
   }
@@ -106,6 +109,7 @@ class AlsaInput final : public js8core::AudioInput {
           const auto duration = std::chrono::nanoseconds(n * 1000000000LL / rate);
           js8core::AudioInputBuffer buffer{
               std::as_bytes(data), params.format, js8core::SteadyClock::now() - pcm.delay(rate) - duration};
+          if (last_capture_) last_capture_->store(capture_clock_ms());
           if (ready_) ready_->store(true);
           if (first_buffer) {
             logger_.write(LogLevel::Info, "ALSA capture receiving audio buffers");
@@ -114,9 +118,12 @@ class AlsaInput final : public js8core::AudioInput {
           frames(buffer);
         }
       } catch (const std::exception& e) {
+        if (ready_) ready_->store(false);
+        if (last_capture_) last_capture_->store(0);
         logger_.write(LogLevel::Warn, std::string("ALSA capture unavailable: ") + e.what());
       }
       if (ready_) ready_->store(false);
+      if (last_capture_) last_capture_->store(0);
       pcm.close();
       if (running_.load()) {
         std::unique_lock lock(mutex_);
@@ -128,6 +135,7 @@ class AlsaInput final : public js8core::AudioInput {
   Config config_;
   Logger& logger_;
   std::shared_ptr<std::atomic<bool>> ready_;
+  std::shared_ptr<std::atomic<std::int64_t>> last_capture_;
   std::atomic<bool> running_{false};
   std::mutex mutex_;
   std::condition_variable wake_;
@@ -136,7 +144,11 @@ class AlsaInput final : public js8core::AudioInput {
 
 class AlsaOutput final : public js8core::AudioOutput {
  public:
-  AlsaOutput(Config config, Logger& logger) : config_(std::move(config)), logger_(logger) {}
+  AlsaOutput(Config config, Logger& logger, std::shared_ptr<std::atomic<bool>> capture_ready,
+             std::shared_ptr<std::atomic<bool>> vox_tx_active,
+             std::shared_ptr<std::atomic<std::int64_t>> last_capture)
+      : config_(std::move(config)), logger_(logger), capture_ready_(std::move(capture_ready)),
+        vox_tx_active_(std::move(vox_tx_active)), last_capture_(std::move(last_capture)) {}
   ~AlsaOutput() override { stop(); }
   bool start(const js8core::AudioStreamParams& params, js8core::AudioOutputFill fill,
              js8core::AudioErrorHandler error) override {
@@ -169,12 +181,18 @@ class AlsaOutput final : public js8core::AudioOutput {
   void run(const js8core::AudioStreamParams& params, std::size_t count,
            const js8core::AudioOutputFill& fill) {
     std::vector<std::int16_t> samples(count);
+    auto require_capture = [&] {
+      if (vox_tx_active_ && vox_tx_active_->load() && !vox_capture_fresh(capture_ready_, last_capture_))
+        throw std::runtime_error("VOX capture unavailable during transmission");
+    };
     while (running_.load()) {
+      require_capture();
       js8core::AudioOutputBuffer buffer{std::as_writable_bytes(std::span(samples)), params.format,
                                        js8core::SteadyClock::now() + pcm_.delay(params.format.sample_rate)};
       if (fill(buffer) != buffer.data.size()) throw std::runtime_error("Incomplete audio buffer");
       std::size_t sent = 0;
       while (running_.load() && sent < count) {
+        require_capture();
         const auto n = snd_pcm_writei(pcm_.get(), samples.data() + sent, count - sent);
         if (n == -EAGAIN || n == -EINTR || n == 0) {
           const int ready = snd_pcm_wait(pcm_.get(), 50);
@@ -186,6 +204,9 @@ class AlsaOutput final : public js8core::AudioOutput {
   }
   Config config_;
   Logger& logger_;
+  std::shared_ptr<std::atomic<bool>> capture_ready_;
+  std::shared_ptr<std::atomic<bool>> vox_tx_active_;
+  std::shared_ptr<std::atomic<std::int64_t>> last_capture_;
   Pcm pcm_;
   std::atomic<bool> running_{false};
   std::thread worker_;
@@ -193,11 +214,14 @@ class AlsaOutput final : public js8core::AudioOutput {
 }  // namespace
 
 std::unique_ptr<js8core::AudioInput> make_alsa_input(
-    const Config& config, Logger& logger, std::shared_ptr<std::atomic<bool>> ready) {
-  return std::make_unique<AlsaInput>(config, logger, std::move(ready));
+    const Config& config, Logger& logger, std::shared_ptr<std::atomic<bool>> ready,
+    std::shared_ptr<std::atomic<std::int64_t>> last_capture) {
+  return std::make_unique<AlsaInput>(config, logger, std::move(ready), std::move(last_capture));
 }
-std::unique_ptr<js8core::AudioOutput> make_alsa_output(const Config& config, Logger& logger) {
-  return std::make_unique<AlsaOutput>(config, logger);
+std::unique_ptr<js8core::AudioOutput> make_alsa_output(
+    const Config& config, Logger& logger, std::shared_ptr<std::atomic<bool>> capture_ready,
+    std::shared_ptr<std::atomic<bool>> vox_tx_active, std::shared_ptr<std::atomic<std::int64_t>> last_capture) {
+  return std::make_unique<AlsaOutput>(config, logger, std::move(capture_ready), std::move(vox_tx_active), std::move(last_capture));
 }
 std::vector<std::string> list_alsa_devices() {
   void** hints = nullptr;

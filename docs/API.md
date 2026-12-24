@@ -164,8 +164,8 @@ can cause a valid message to be rejected.
 
 ## Transmission and controls
 
-TX is disabled by default. Enable it in configuration only after audio and rig
-settings and station identity have been supplied. `TX.SEND` requires a unique
+TX is disabled by default. Enable it only after audio, station identity, and
+the selected Hamlib or external VOX configuration have been supplied. `TX.SEND` requires a unique
 `request_id` and non-empty `text`; optional fields are `selected_call`, `mode`
 (`A`, `B` or `E`), `audio_frequency_hz`, `tx_delay_s`, `force_identify` and
 `force_data`. Requests enter a bounded FIFO queue. A response with
@@ -186,6 +186,27 @@ cancellation removes the request before start.
 that hardware has settled. Query rig status to read the latest reported state.
 Mode and offset changes apply to the current process and are restored from
 configuration after restart. Capability discovery reports whether TX is enabled.
+
+## External VOX status
+
+Capability discovery and modem/TX status include `tx_ptt_mode`, `hamlib` or
+`vox`. In VOX mode no rig adapter is connected: `RIG.GET_STATUS` and
+`RIG.GET_FREQ` report `online=false`, radio frequency fields null, `ptt=null`,
+`ptt_source="unavailable"`, and `frequency_source` as `configured` or
+`unavailable`. `configured_frequency_hz` is optional operator-provided metadata,
+not a radio reading. Rig frequency changes remain unavailable. In VOX mode
+`TX.GET_STATUS` also reports `physical_ptt=null`, capture freshness and the
+configured frequency.
+The browser labels this frequency unconfirmed.
+
+VOX audio requires a capture buffer within the preceding two seconds before a
+request starts; otherwise TX.ERROR
+reports `audio_capture_not_ready` and the request is not automatically retried.
+A loss of capture during VOX playback causes a playback error and follows the
+existing fatal playback-error handling. The modem cannot confirm physical PTT
+keying or release, the VOX hang time, actual radio frequency, or remote receipt.
+`TX.START`, `TX.END` and `TX.GET_STATUS` do not establish those outcomes.
+Existing Hamlib rig responses and behavior are retained.
 
 ## TX recovery status
 
@@ -211,6 +232,7 @@ A response payload has this shape (the instance ID is an example):
   "engine_running": true,
   "core_transmitting": true,
   "tx_enabled": true,
+  "tx_ptt_mode": "hamlib",
   "stopping": false,
   "active": {"request_id": "bbs-42", "phase": "waiting"},
   "queued_request_ids": ["bbs-43"]

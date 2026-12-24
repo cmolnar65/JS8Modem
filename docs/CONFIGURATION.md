@@ -33,7 +33,10 @@ The format is one `key=value` per line. Blank lines and lines beginning with `#`
 | mode_speeds | A,B,E | Comma-separated unique A, B and E |
 | tx_audio_frequency_hz | 1500 | 100 through 4000 Hz |
 | tx_delay_s | 0 | 0 through 30 seconds |
-| tx_enabled | false | true, false; enabling requires audio, rig and station identity |
+| tx_enabled | false | true, false; enabling requires audio, station identity, API and an appropriate PTT mode |
+| tx_ptt_mode | hamlib | `hamlib` or `vox`; defaults to existing Hamlib behavior |
+| vox_lead_ms | 300 | 0 through 5000 ms; used only in VOX mode |
+| vox_frequency_hz | 0 | Manually configured radio dial frequency in Hz; 0 means unknown; used only in VOX mode |
 | tx_queue_limit | 16 | 1 through 256 waiting requests |
 | assembly_frequency_tolerance_hz | 5 | 0 through 50 |
 | assembly_timeout_grace_ms | 5000 | 0 through 60000 |
@@ -59,13 +62,40 @@ rigctld service remain configured in that service.
 characters is reduced to its first six characters when JS8Core builds a
 compound identity frame. API mode and offset controls apply only
 until restart. `tx_enabled` defaults to false and requires explicit audio input
-and output, rig endpoint, callsign and grid. `tx_queue_limit` bounds waiting
-transmission requests.
+and output, callsign and grid. In the default Hamlib mode a rig endpoint is also
+required. `tx_queue_limit` bounds waiting transmission requests.
+
+### External audio-triggered VOX
+
+VOX is optional and intended for audio-triggered interfaces such as a
+SignaLink. Existing configurations use `tx_ptt_mode=hamlib` when omitted;
+`vox_lead_ms` and `vox_frequency_hz` have no effect in Hamlib mode. To opt in,
+set `tx_ptt_mode=vox` and `rig_enabled=false`; mixed CAT plus VOX is not
+supported. Configure dedicated ALSA input and output devices, `audio_enabled`,
+the API, station identity, and `tx_enabled` separately. The same radio cannot
+be safely shared with another application without explicit coordination.
+
+`vox_lead_ms` configures the JS8Core pre-frame audio tone. The 300 ms default
+is an unverified starting value, not a guaranteed keying time. Measure it with
+the actual interface and radio. The tone itself can key and transmit before the
+message frame, and can defer a frame to the next slot if there is insufficient
+lead time. A value of 0 disables the lead tone. `vox_frequency_hz` is
+optional operator-supplied metadata, not a radio reading; zero means unknown.
+Changing the radio frequency manually does not update it.
+
+VOX TX requests fail with `audio_capture_not_ready` when capture has not
+provided a buffer in the last two seconds. If capture fails or stalls for over
+two seconds during VOX playback, output reports an
+error and the current process follows the existing fatal playback-error path;
+the service may restart. There is no automatic retransmission. Audio already
+buffered and the interface's VOX hang time can outlast a stop request. No
+software feedback establishes that the SignaLink or radio keyed, unkeyed, or
+transmitted RF. Use a dedicated playback device and verify the physical path.
 
 Assembly tolerance controls how close audio offsets must be to associate
 frames. Wider tolerances increase the chance of ambiguous signals. Timeout
 grace is added to two submode periods. Retention controls both duplicate
-history age and acceptable decode timestamp age. Enabling audio requires both PCM names. Enabling rig control requires a port. Transmission requires audio and rig control.
+history age and acceptable decode timestamp age. Enabling audio requires both PCM names. Enabling rig control requires a port. Transmission requires audio; Hamlib mode additionally requires rig control.
 
 Logs go to standard error in UTC. Under systemd, both output streams are sent to
 the journal with identifier `js8modem`. Set `log_level=debug`, restart the

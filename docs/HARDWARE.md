@@ -1,6 +1,6 @@
 # Linux hardware integration
 
-JS8Modem uses ALSA for mono signed 16-bit audio and Hamlib 4.x for CAT and PTT. Hardware and transmission are disabled in the default configuration. The TCP API exposes receive events, radio controls and optional transmission lifecycle events.
+JS8Modem uses ALSA for mono signed 16-bit audio and supports Hamlib 4.x CAT/PTT or opt-in external audio-triggered VOX. Hardware and transmission are disabled in the default configuration. The TCP API exposes receive events, radio controls and optional transmission lifecycle events.
 
 ## Audio
 
@@ -14,7 +14,7 @@ A device may already be in use by another application or audio server. Select an
 
 Use `js8modem --list-rigs` to list Hamlib model IDs. The configured model and port determine the connection. Model 2 uses a rigctld server. With a network rig, leave `rig_baud=0` and configure the serial link and PTT method on the existing rigctld service.
 
-For ko4yaw, the reported service is `rigctld-710.service`, using model 2009, `/dev/FT-818-CAT`, 4800 baud, RTS PTT and TCP port 4532. The JS8Modem connection settings for that service are
+The following is a historical ko4yaw rigctld configuration example. Device and service names are labels and do not establish which radio is currently connected. Verify the current installation before using it:
 
 ```ini
 rig_enabled=true
@@ -45,10 +45,27 @@ stopping JS8Modem. Other core errors retain fatal handling. `TX.ERROR` reports a
 unsuccessful transmission; a queued request does not establish that the radio
 keyed or that any signal was transmitted.
 
-Transmission remains disabled until `tx_enabled=true` and explicit audio, rig,
+In Hamlib mode, transmission remains disabled until `tx_enabled=true` and explicit audio, rig,
 callsign and grid settings are present. `TX.START` reflects JS8Core audio
 modulation beginning and `TX.END` reflects modem completion. Neither event
 confirms receipt by another station.
+
+## External VOX / SignaLink
+
+In `tx_ptt_mode=vox`, no Hamlib rig is used and `rig_enabled` must be false.
+The SignaLink detects TX audio and controls the physical PTT connection.
+`vox_lead_ms` supplies a pre-frame tone to allow key-up; its correct duration
+and the radio's audio/deviation settings must be verified on the actual setup.
+The lead tone can itself transmit RF. Keep the VOX output device dedicated to
+this modem, since unrelated playback may key the radio. Do not assume audio
+card indexes or the radio attached to a named device without checking.
+
+`vox_frequency_hz` is optional operator-entered metadata, not CAT telemetry.
+The physical PTT state, radio mode and actual frequency remain unconfirmed;
+`TX.START` and `TX.END` do not report a physical PTT or receiver confirmation.
+The SignaLink may hold PTT after the output stops. See
+[configuration](CONFIGURATION.md#external-audio-triggered-vox) for settings,
+capture loss, and restrictions.
 
 ## Offline verification
 
