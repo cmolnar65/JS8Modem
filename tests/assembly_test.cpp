@@ -83,6 +83,36 @@ int main() {
       }
     }
 
+    for (const auto& report : {std::pair{"-13", -13}, std::pair{"+00", 0}, std::pair{"+31", 31}}) {
+      auto message = vc::build_message_frames("KO4YAW", "DM79", "",
+          std::string("KF5HCR HEARTBEAT SNR ") + report.first, false, false, 0);
+      require(message.size() == 1, "heartbeat response fits one frame");
+      auto d = decoded(message.front(), midnight);
+      auto frame = receive_events(d, utc_timestamp(midnight + 14000)).front().second;
+      require(frame["classification"] == "directed" && frame["reported_snr_db"] == report.second &&
+              frame["content"] == report.first && frame["snr_db"] == -12, "SNR report preserved separately from receive SNR");
+      DirectedAssembler a;
+      auto events = a.accept(d, frame, midnight + 14000);
+      auto* result = find(events, "RX.INCOMPLETE");
+      require(result && (*result)["reported_snr_db"] == report.second &&
+              (*result)["text"] == report.first && (*result)["integrity"]["verified"] == false &&
+              (*result)["structurally_complete"] == true, "unchecked heartbeat response retains report");
+    }
+    {
+      auto message = vc::build_message_frames("KO4YAW", "DM79", "", "KF5HCR HEARTBEAT SNR", false, false, 0);
+      require(!message.empty(), "heartbeat without report fixture");
+      auto d = decoded(message.front(), midnight);
+      auto frame = receive_events(d, utc_timestamp(midnight + 14000)).front().second;
+      require(frame["reported_snr_db"].is_null() && frame["content"] == "", "missing report remains missing");
+    }
+    {
+      auto message = vc::build_message_frames("KO4YAW", "DM79", "", "KF5HCR SNR -08", false, false, 0);
+      require(!message.empty(), "SNR fixture");
+      auto d = decoded(message.front(), midnight);
+      auto frame = receive_events(d, utc_timestamp(midnight + 14000)).front().second;
+      require(frame["reported_snr_db"] == -8 && frame["content"] == "-08", "SNR response report");
+    }
+
     for (const auto& command : {"MSG TO:", "QUERY", "CMD"}) {
       auto message = vc::build_message_frames("KO4YAW", "DM79", "",
           std::string("KF5HCR ") + command + " HELLO STATION", false, false, 0);

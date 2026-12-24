@@ -51,7 +51,8 @@ struct Buffer {
   double frequency = 0;
   std::int64_t first_slot = 0, last_slot = 0, last_observed = 0;
   std::string source, destination, command, text;
-  json command_id = nullptr;
+  json command_id = nullptr, reported_snr_db = nullptr;
+  std::string command_argument;
   std::vector<std::string> identities;
   std::vector<json> frames;
   bool header = false, first = false;
@@ -66,7 +67,8 @@ struct Seen {
 
 json describe(const Buffer& b) {
   return {{"source", b.source}, {"destination", b.destination}, {"command", b.command},
-          {"command_id", b.command_id}, {"text", b.text}, {"mode", b.mode},
+          {"command_id", b.command_id}, {"reported_snr_db", b.reported_snr_db},
+          {"text", b.command_argument.empty() ? b.text : b.command_argument + (b.text.empty() ? "" : " " + b.text)}, {"mode", b.mode},
           {"offset_hz", b.frequency}, {"first_slot_utc", utc_timestamp(b.first_slot)},
           {"last_slot_utc", utc_timestamp(b.last_slot)}, {"frame_count", b.frames.size()},
           {"frames", b.frames}};
@@ -272,6 +274,10 @@ std::vector<ReceiveEvent> DirectedAssembler::accept(const js8core::events::Decod
     b.header = true;
     b.command = f.value("command", std::string{});
     b.command_id = f.at("command_id");
+    if (f.contains("reported_snr_db") && f["reported_snr_db"].is_number_integer()) {
+      b.reported_snr_db = f["reported_snr_db"];
+      b.command_argument = f.value("content", std::string{});
+    }
     b.destination = f.value("destination", std::string{});
     if (kind == "compound_directed") b.source = "<....>";
     else b.source = f.value("source", std::string{});

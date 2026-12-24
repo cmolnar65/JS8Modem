@@ -78,7 +78,13 @@ is full or contended. The status response reports dropped frames.
 
 `RX.FRAME` for slotted JS8 includes `packed`, `type_bits`, `classification`,
 `first`, `last`, `fast_data`, `source`, `destination`, `callsign`, `command`,
-`command_id`, `grid`, `content`, `parts`, `subtype`, `extra`, and `bits3`.
+`command_id`, `grid`, `content`, `reported_snr_db`, `parts`, `subtype`, `extra`, and `bits3`.
+For SNR and HEARTBEAT SNR commands, `reported_snr_db` is the signed integer
+carried in the directed frame, and `content` contains its formatted value. It is
+null when no report is present. It is distinct from `snr_db`, the receiving
+modem’s measurement of this frame. Assembled observations also expose
+`reported_snr_db` and include the formatted report in `text`; their integrity
+classification is unchanged.
 Unavailable strings are empty and unavailable numeric fields are null.
 Classification is one of `heartbeat`, `compound`, `compound_directed`,
 `directed`, `data`, `fast_data` or `unknown`. A compound callsign may

@@ -41,6 +41,16 @@ std::vector<ReceiveEvent> receive_events(const js8core::events::Decoded& f,
   std::string kind = "unknown", content, source, destination, command, grid, callsign;
   json command_id = nullptr, subtype = nullptr, extra = nullptr, bits3 = nullptr;
   json parts = json::array();
+  json reported_snr_db = nullptr;
+  auto save_snr = [&](const std::string& value) {
+    if (value.size() != 3 || (value[0] != '-' && value[0] != '+') ||
+        value[1] < '0' || value[1] > '9' || value[2] < '0' || value[2] > '9') return;
+    const int number = (value[1] - '0') * 10 + value[2] - '0';
+    const int report = value[0] == '-' ? -number : number;
+    if (report < -30 || report > 32) return;
+    reported_snr_db = report;
+    content = value;
+  };
   std::uint8_t type = 0, bits = 0;
   std::uint16_t number = 0;
   bool alt = false;
@@ -77,6 +87,8 @@ std::vector<ReceiveEvent> receive_events(const js8core::events::Decoded& f,
         if (number >= user_grid_start && number < 32767) {
           std::uint8_t argument = 0;
           command_id = vc::unpack_cmd(static_cast<std::uint8_t>(number - user_grid_start), &argument);
+          if (argument && (vc::lstrip(command) == "SNR" || vc::lstrip(command) == "HEARTBEAT SNR") && fields.size() >= 3)
+            save_snr(fields[2]);
         }
       } else {
         if (fields.size() >= 2) grid = vc::rstrip(fields[1]);
@@ -94,6 +106,8 @@ std::vector<ReceiveEvent> receive_events(const js8core::events::Decoded& f,
         throw std::invalid_argument("Invalid directed callsign");
       command = dir[2];
       parts = dir;
+      if (dir.size() >= 4 && (vc::lstrip(command) == "SNR" || vc::lstrip(command) == "HEARTBEAT SNR"))
+        save_snr(dir[3]);
       subtype = type;
       std::uint8_t remainder = 0;
       command_id = static_cast<unsigned>(vc::unpack72bits(f.data, &remainder) & 31u);
@@ -104,6 +118,7 @@ std::vector<ReceiveEvent> receive_events(const js8core::events::Decoded& f,
     content.clear(); source.clear(); destination.clear(); command.clear(); grid.clear(); callsign.clear();
     command_id = nullptr; subtype = nullptr; extra = nullptr; bits3 = nullptr;
     parts = json::array();
+    reported_snr_db = nullptr;
   }
   json metadata = {
     {"observed_at", observed_at}, {"core_utc", f.utc}, {"snr_db", f.snr},
@@ -118,7 +133,7 @@ std::vector<ReceiveEvent> receive_events(const js8core::events::Decoded& f,
     {"first", (f.type & 1) != 0}, {"last", (f.type & 2) != 0},
     {"fast_data", (f.type & 4) != 0}, {"source", source}, {"destination", destination},
     {"command", command}, {"command_id", command_id}, {"grid", grid}, {"callsign", callsign},
-    {"content", content}, {"parts", parts}, {"subtype", subtype},
+    {"content", content}, {"reported_snr_db", reported_snr_db}, {"parts", parts}, {"subtype", subtype},
     {"extra", extra}, {"bits3", bits3}, {"message_integrity", "not_checked"},
     {"quality", std::isfinite(f.quality) ? json(f.quality) : json(nullptr)}
   });
