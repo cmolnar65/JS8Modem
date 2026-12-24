@@ -111,6 +111,7 @@ int main() {
             wide_events[0].second["is_final"] == false, "wide payload");
 
     js8modem::Config config;
+    config.api_bind = "127.0.0.1";
     config.api_port = 0;
     config.api_token = "test-token-123456789";
     js8modem::Logger logger(js8modem::LogLevel::Error);

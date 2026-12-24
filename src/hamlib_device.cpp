@@ -67,6 +67,11 @@ class HamlibDevice final : public RigDevice {
         if (baud == RIG_CONF_END) throw std::runtime_error("Rig has no serial speed setting");
         check(rig_set_conf(rig_, baud, std::to_string(config_.rig_baud).c_str()), "set baud");
       }
+      for (const auto& [name, value] : config_.rig_options) {
+        const auto token = rig_token_lookup(rig_, name.c_str());
+        if (token == RIG_CONF_END) throw std::runtime_error("Unknown Hamlib option: " + name);
+        check(rig_set_conf(rig_, token, value.c_str()), ("set Hamlib option " + name).c_str());
+      }
       check(rig_open(rig_), "open rig");
       opened_ = true;
     } catch (...) {

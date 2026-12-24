@@ -9,20 +9,48 @@ The format is one `key=value` per line. Blank lines and lines beginning with `#`
 | sample_rate_hz | 48000 | 12000, 24000, 44100, 48000 |
 | log_level | info | debug, info, warn, error |
 | audio_enabled | false | true, false |
+| audio_latency_us | 100000 | 1000 through 2000000 microseconds |
 | audio_input_device | empty | Explicit ALSA PCM name |
 | audio_output_device | empty | Explicit ALSA PCM name |
 | rig_enabled | false | true, false |
 | rig_model | 2 | Positive Hamlib model ID |
 | rig_port | empty | Hamlib device path or network address |
 | rig_baud | 0 | 0 for backend default, or serial baud rate |
+| rig_option.NAME | omitted | Hamlib configuration token and value |
 | rig_poll_ms | 1000 | 100 through 60000 |
 | reconnect_ms | 5000 | 500 through 300000 |
-| api_enabled | true | true, false |
-| api_bind | 127.0.0.1 | Numeric IPv4 address |
-| api_port | 18082 | 1 through 65535 |
+| api_enabled | false | true, false |
+| api_bind | required when enabled | Numeric IPv4 address of the listening interface |
+| api_port | required when enabled | 1 through 65535 |
 | api_token | empty | Empty or at least 16 characters |
+| api_max_clients | 32 | 1 through 1024 |
+| api_max_line_bytes | 65536 | 256 through 1048576 |
+| api_max_output_bytes | 262144 | 1024 through 16777216 per client |
+| api_pending_frames | 1024 | 1 through 65536 |
+| assembly_frequency_tolerance_hz | 5 | 0 through 50 |
+| assembly_timeout_grace_ms | 5000 | 0 through 60000 |
+| assembly_max_buffers | 128 | 1 through 4096 |
+| assembly_max_frames | 128 | 1 through 1024 per message |
+| assembly_max_text_bytes | 4096 | 1 through 65536 |
+| assembly_seen_frames | 2048 | 1 through 65536 |
+| assembly_retention_ms | 120000 | 65000 through 3600000 |
 
-Omitted keys use the defaults. Enabling audio requires both PCM names. Enabling rig control requires a port. Transmission requires audio and rig control.
+Omitted keys use the defaults. The API defaults to disabled when
+`api_enabled` is omitted. The packaged configuration explicitly enables
+the loopback listener. Set `api_bind` and `api_port` to select the
+listening address and port. No network endpoint is selected by the executable.
+
+Use `rig_option.NAME=value` for additional Hamlib settings supported by the
+selected model. For example, `rig_option.serial_parity=None` sets a serial
+option on a direct connection. Use `rig_port` and `rig_baud` for the
+`rig_pathname` and `serial_speed` tokens. For a rigctld connection, set
+the address and port in `rig_port`. Serial and PTT settings owned by the
+rigctld service remain configured in that service.
+
+Assembly tolerance controls how close audio offsets must be to associate
+frames. Wider tolerances increase the chance of ambiguous signals. Timeout
+grace is added to two submode periods. Retention controls both duplicate
+history age and acceptable decode timestamp age. Enabling audio requires both PCM names. Enabling rig control requires a port. Transmission requires audio and rig control.
 
 Logs go to standard error in UTC. Under systemd use `journalctl -u js8modem`. See [hardware integration](HARDWARE.md) for device selection and the ko4yaw rigctld example.
 

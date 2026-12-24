@@ -22,10 +22,6 @@
 namespace js8modem {
 namespace {
 using json = nlohmann::json;
-constexpr std::size_t max_clients = 32;
-constexpr std::size_t max_line = 65536;
-constexpr std::size_t max_output = 262144;
-constexpr std::size_t max_pending = 1024;
 const std::set<std::string> topics = {"RX.FRAME", "RX.ACTIVITY", "RX.SPOT", "RX.DIRECTED", "RX.INCOMPLETE", "RX.BUFFER"};
 
 void close_fd(int& fd) {
@@ -66,7 +62,7 @@ struct ApiServer::Impl {
   std::vector<Client> clients;
   std::chrono::steady_clock::time_point started;
 
-  Impl(const Config& c, Logger& l) : config(c), logger(l) {}
+  Impl(const Config& c, Logger& l) : config(c), logger(l), assembler(c) {}
 
   void notify() noexcept {
     const std::uint64_t one = 1;
@@ -79,7 +75,7 @@ struct ApiServer::Impl {
   void enqueue(Client& c, const json& message) {
     if (c.fd < 0) return;
     auto line = message.dump(-1, ' ', false, json::error_handler_t::replace) + "\n";
-    if (c.output.size() + line.size() > max_output) { close_fd(c.fd); return; }
+    if (c.output.size() + line.size() > static_cast<std::size_t>(config.api_max_output_bytes)) { close_fd(c.fd); return; }
     c.output += line;
   }
 
@@ -169,10 +165,10 @@ struct ApiServer::Impl {
     while (c.fd >= 0) {
       const auto pos = c.input.find('\n');
       if (pos == std::string::npos) {
-        if (c.input.size() > max_line) close_fd(c.fd);
+        if (c.input.size() > static_cast<std::size_t>(config.api_max_line_bytes)) close_fd(c.fd);
         break;
       }
-      if (pos > max_line) { close_fd(c.fd); break; }
+      if (pos > static_cast<std::size_t>(config.api_max_line_bytes)) { close_fd(c.fd); break; }
       auto line = c.input.substr(0, pos);
       c.input.erase(0, pos + 1);
       if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -242,7 +238,7 @@ struct ApiServer::Impl {
           for (int i = 0; i < 32; ++i) {
             const int fd = ::accept4(listener, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
             if (fd < 0) break;
-            if (clients.size() >= max_clients) { ::close(fd); continue; }
+            if (clients.size() >= static_cast<std::size_t>(config.api_max_clients)) { ::close(fd); continue; }
             Client c;
             c.fd = fd;
             c.authenticated = config.api_token.empty();
@@ -283,7 +279,7 @@ void ApiServer::start() {
   const int reuse = 1;
   (void)::setsockopt(s.listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
   if (::bind(s.listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0 ||
-      ::listen(s.listener, 32) < 0) {
+      ::listen(s.listener, s.config.api_max_clients) < 0) {
     const auto reason = std::string(std::strerror(errno));
     close_fd(s.listener);
     throw std::runtime_error("Cannot bind API socket: " + reason);
@@ -323,7 +319,7 @@ void publish_frame(State& s, const Frame& frame) noexcept {
   if (!s.active.load()) return;
   try {
     std::unique_lock lock(s.queue_mutex, std::try_to_lock);
-    if (!lock.owns_lock() || s.pending.size() >= max_pending) { ++s.dropped; return; }
+    if (!lock.owns_lock() || s.pending.size() >= static_cast<std::size_t>(s.config.api_pending_frames)) { ++s.dropped; return; }
     s.pending.emplace_back(frame, utc_milliseconds());
     lock.unlock();
     s.notify();

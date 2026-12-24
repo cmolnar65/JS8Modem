@@ -1,6 +1,7 @@
 #pragma once
 
 #include "js8modem/receive_events.hpp"
+#include "js8modem/config.hpp"
 #include <cstdint>
 #include <memory>
 
@@ -10,7 +11,7 @@ namespace js8modem {
 // RX.DIRECTED. Other directed candidates produce diagnostic events.
 class DirectedAssembler {
  public:
-  DirectedAssembler();
+  explicit DirectedAssembler(const Config& config = Config{});
   ~DirectedAssembler();
   DirectedAssembler(const DirectedAssembler&) = delete;
   DirectedAssembler& operator=(const DirectedAssembler&) = delete;

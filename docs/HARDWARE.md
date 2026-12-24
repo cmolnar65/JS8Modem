@@ -23,6 +23,11 @@ rig_port=127.0.0.1:4532
 rig_baud=0
 ```
 
+The address and port are set in `rig_port` and can be changed for another
+rigctld endpoint. Additional Hamlib options can be supplied with
+`rig_option.NAME=value` when using a direct connection. See
+[configuration](CONFIGURATION.md).
+
 These settings are an example and are not enabled by default. Keep the existing service as the CAT device owner. Confirm the audio devices and any competing modem applications before enabling hardware.
 
 The rig adapter polls frequency, mode and PTT, retries disconnected control links, and never replays a queued key-up after reconnect. It attempts to release application-owned PTT on shutdown or failure. If PTT release cannot be confirmed, check the radio locally.

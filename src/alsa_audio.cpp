@@ -20,12 +20,12 @@ using namespace std::chrono_literals;
 class Pcm {
  public:
   ~Pcm() { close(); }
-  void open(const std::string& name, snd_pcm_stream_t stream, int rate) {
+  void open(const std::string& name, snd_pcm_stream_t stream, int rate, unsigned latency_us) {
     close();
     int rc = snd_pcm_open(&handle_, name.c_str(), stream, SND_PCM_NONBLOCK);
     if (rc < 0) { handle_ = nullptr; fail(rc); }
     rc = snd_pcm_set_params(handle_, SND_PCM_FORMAT_S16, SND_PCM_ACCESS_RW_INTERLEAVED,
-                            1, rate, 0, 100000);
+                            1, rate, 0, latency_us);
     if (rc < 0) { close(); fail(rc); }
   }
   void close() noexcept {
@@ -87,7 +87,7 @@ class AlsaInput final : public js8core::AudioInput {
     Pcm pcm;
     while (running_.load()) {
       try {
-        pcm.open(config_.audio_input_device, SND_PCM_STREAM_CAPTURE, rate);
+        pcm.open(config_.audio_input_device, SND_PCM_STREAM_CAPTURE, rate, config_.audio_latency_us);
         logger_.write(LogLevel::Info, "ALSA capture connected");
         while (running_.load()) {
           const auto n = snd_pcm_readi(pcm.get(), samples.data(), count);
@@ -134,7 +134,7 @@ class AlsaOutput final : public js8core::AudioOutput {
     stop();
     try {
       const auto count = buffer_frames(params);
-      pcm_.open(config_.audio_output_device, SND_PCM_STREAM_PLAYBACK, params.format.sample_rate);
+      pcm_.open(config_.audio_output_device, SND_PCM_STREAM_PLAYBACK, params.format.sample_rate, config_.audio_latency_us);
       running_.store(true);
       worker_ = std::thread([this, params, count, fill = std::move(fill), error] {
         try { run(params, count, fill); }

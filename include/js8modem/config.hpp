@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <string>
 
 namespace js8modem {
@@ -11,18 +12,31 @@ struct Config {
   int sample_rate_hz = 48000;
   LogLevel log_level = LogLevel::Info;
   bool audio_enabled = false;
+  int audio_latency_us = 100000;
   std::string audio_input_device;
   std::string audio_output_device;
   bool rig_enabled = false;
   int rig_model = 2;
   std::string rig_port;
   int rig_baud = 0;
+  std::map<std::string, std::string> rig_options;
   int rig_poll_ms = 1000;
   int reconnect_ms = 5000;
-  bool api_enabled = true;
-  std::string api_bind = "127.0.0.1";
-  int api_port = 18082;
+  bool api_enabled = false;
+  std::string api_bind;
+  int api_port = 0;
   std::string api_token;
+  int api_max_clients = 32;
+  int api_max_line_bytes = 65536;
+  int api_max_output_bytes = 262144;
+  int api_pending_frames = 1024;
+  int assembly_frequency_tolerance_hz = 5;
+  int assembly_timeout_grace_ms = 5000;
+  int assembly_max_buffers = 128;
+  int assembly_max_frames = 128;
+  int assembly_max_text_bytes = 4096;
+  int assembly_seen_frames = 2048;
+  int assembly_retention_ms = 120000;
 };
 
 Config load_config(const std::filesystem::path& path);

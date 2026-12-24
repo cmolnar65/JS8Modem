@@ -7,7 +7,7 @@ connection. No subscriptions are active initially.
 
 ## Connection and access
 
-The default listener is `127.0.0.1:18082`. Set `api_enabled=false` to disable it.
+The packaged configuration listens on `127.0.0.1:18082`. Set `api_enabled=false` to disable it.
 `api_bind` accepts a numeric IPv4 address. A non-loopback address requires an
 `api_token` of at least 16 characters. Setting a token also requires
 authentication on loopback connections. Keep the configuration readable only
@@ -47,8 +47,10 @@ An example subscription is shown below.
 
 Unsupported versions, requests and event names produce errors. Subscription
 changes are applied only after all requested event names are validated.
-Connections are limited to 32 clients, input lines to 65536 bytes and each
-client's queued output to 262144 bytes. A client exceeding these limits is
+The packaged configuration limits connections to 32 clients, input lines to
+65536 bytes and each client's queued output to 262144 bytes. Adjust
+`api_max_clients`, `api_max_line_bytes`, `api_max_output_bytes` and
+`api_pending_frames` in the configuration file. A client exceeding these limits is
 disconnected. Decoded frames may be dropped if the bounded modem event queue
 is full or contended. The status response reports dropped frames.
 
@@ -81,8 +83,9 @@ slotted packed frame fields.
 
 ## Directed assembly
 
-The modem correlates frames by submode, audio offset (within 5 Hz of the
-initial frame) and consecutive UTC slots. Slot times are inferred from
+The modem correlates frames by submode, audio offset (within
+`assembly_frequency_tolerance_hz` of the initial frame, default 5 Hz)
+and consecutive UTC slots. Slot times are inferred from
 JS8Core's HHMMSS decode-scheduling timestamp and the submode period. UTC
 midnight rollover is handled. Repeated identical decodes in the same slot
 are ignored. Conflicting frames, gaps, out-of-order frames, unresolved

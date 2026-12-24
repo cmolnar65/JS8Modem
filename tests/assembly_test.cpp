@@ -172,6 +172,23 @@ int main() {
       require(!find(events, "RX.DIRECTED"), "mode isolation");
     }
     {
+      Config config;
+      config.assembly_frequency_tolerance_hz = 0;
+      DirectedAssembler a(config);
+      feed(a, first, midnight + 14000);
+      auto shifted = decoded(frames[1], midnight + 15000, 0, 1301);
+      auto events = feed(a, shifted, midnight + 29000);
+      require(!find(events, "RX.DIRECTED"), "configured frequency tolerance");
+    }
+    {
+      Config config;
+      config.assembly_max_frames = 1;
+      DirectedAssembler a(config);
+      feed(a, first, midnight + 14000);
+      auto events = feed(a, second, midnight + 29000);
+      require(reason(events, "buffer_limit"), "configured frame limit");
+    }
+    {
       int n = 0;
       std::string to, cmd, number;
       bool compound = false;

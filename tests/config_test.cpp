@@ -29,13 +29,20 @@ int main(int argc, char** argv) {
                                  "sample_rate_hz=12000\nsample_rate_hz=24000",
                                  "audio_enabled=true", "rig_enabled=true", "rig_poll_ms=0",
                                  "audio_enabled=yes", "reconnect_ms=1", "api_port=0", "api_bind=localhost",
-                                 "api_bind=0.0.0.0", "api_token=short"}) {
+                                 "api_enabled=true\napi_bind=0.0.0.0\napi_port=18082", "api_enabled=true", "api_token=short"}) {
       write(invalid);
       bool rejected = false;
       try { (void)js8modem::load_config(path); }
       catch (const std::runtime_error&) { rejected = true; }
       if (!rejected) throw std::runtime_error("Invalid configuration accepted");
     }
+    write("api_enabled=true\napi_bind=192.0.2.10\napi_port=19000\napi_token=test-token-123456789\n"
+          "rig_option.serial_parity=None\nassembly_frequency_tolerance_hz=3\napi_max_clients=4\n");
+    config = js8modem::load_config(path);
+    if (config.api_bind != "192.0.2.10" || config.api_port != 19000 ||
+        config.rig_options.at("serial_parity") != "None" ||
+        config.assembly_frequency_tolerance_hz != 3 || config.api_max_clients != 4)
+      throw std::runtime_error("Network and hardware options not parsed");
     write("audio_enabled=true\naudio_input_device=radio_in\naudio_output_device=radio_out\n"
           "rig_enabled=true\nrig_model=2\nrig_port=127.0.0.1:4532\nrig_poll_ms=500\nreconnect_ms=1000\n");
     config = js8modem::load_config(path);

@@ -14,9 +14,6 @@ namespace js8modem {
 namespace {
 using json = nlohmann::json;
 namespace vc = js8core::protocol::varicode;
-constexpr double frequency_tolerance = 5.0;
-constexpr std::size_t max_buffers = 128, max_frames = 128, max_text = 4096, max_seen = 2048;
-constexpr std::int64_t retention_ms = 120000;
 
 int period_seconds(int mode) {
   switch (mode) {
@@ -29,7 +26,7 @@ int period_seconds(int mode) {
 
 // JS8Core's utc is HHMMSS at decode scheduling. Associate it with the
 // nearest UTC day and the containing mode slot, including midnight rollover.
-std::optional<std::int64_t> slot_time(int utc, int period, std::int64_t observed) {
+std::optional<std::int64_t> slot_time(int utc, int period, std::int64_t observed, std::int64_t retention_ms) {
   const int h = utc / 10000, m = (utc / 100) % 100, s = utc % 100;
   if (!period || utc < 0 || h > 23 || m > 59 || s > 59) return {};
   constexpr std::int64_t day = 86400000;
@@ -138,11 +135,21 @@ std::string utc_timestamp(std::int64_t milliseconds) {
 }
 
 struct DirectedAssembler::Impl {
+  explicit Impl(const Config& c)
+      : frequency_tolerance(c.assembly_frequency_tolerance_hz),
+        timeout_grace_ms(c.assembly_timeout_grace_ms),
+        max_buffers(c.assembly_max_buffers), max_frames(c.assembly_max_frames),
+        max_text(c.assembly_max_text_bytes), max_seen(c.assembly_seen_frames),
+        retention_ms(c.assembly_retention_ms) {}
+  const double frequency_tolerance;
+  const int timeout_grace_ms;
+  const std::size_t max_buffers, max_frames, max_text, max_seen;
+  const std::int64_t retention_ms;
   std::vector<Buffer> buffers;
   std::vector<Seen> seen;
 };
 
-DirectedAssembler::DirectedAssembler() : impl_(std::make_unique<Impl>()) {}
+DirectedAssembler::DirectedAssembler(const Config& config) : impl_(std::make_unique<Impl>(config)) {}
 DirectedAssembler::~DirectedAssembler() = default;
 
 std::vector<ReceiveEvent> DirectedAssembler::expire(std::int64_t now) {
@@ -150,12 +157,12 @@ std::vector<ReceiveEvent> DirectedAssembler::expire(std::int64_t now) {
   auto& s = *impl_;
   for (auto it = s.buffers.begin(); it != s.buffers.end();) {
     // Allow the next complete slot to be decoded before declaring a gap.
-    if (now - it->last_observed > (it->period * 2000LL + 5000)) {
+    if (now - it->last_observed > (it->period * 2000LL + s.timeout_grace_ms)) {
       if (it->header) out.push_back(incomplete(*it, "timeout"));
       it = s.buffers.erase(it);
     } else ++it;
   }
-  std::erase_if(s.seen, [&](const Seen& x) { return now - x.observed > retention_ms; });
+  std::erase_if(s.seen, [&](const Seen& x) { return now - x.observed > s.retention_ms; });
   return out;
 }
 
@@ -167,7 +174,7 @@ std::vector<ReceiveEvent> DirectedAssembler::accept(const js8core::events::Decod
   if (kind != "directed" && kind != "compound" && kind != "compound_directed" &&
       kind != "data" && kind != "fast_data") return out;
   const int period = period_seconds(d.mode);
-  const auto slot = slot_time(d.utc, period, observed);
+  const auto slot = slot_time(d.utc, period, observed, state.retention_ms);
   const bool first = (d.type & 1) != 0, last = (d.type & 2) != 0;
   auto isolated = [&] {
     Buffer b;
@@ -185,10 +192,10 @@ std::vector<ReceiveEvent> DirectedAssembler::accept(const js8core::events::Decod
   // Repeated decoder passes may report the same frame. Different payloads
   // in the same slot and frequency window are ambiguous.
   for (const auto& x : state.seen) {
-    if (x.mode != d.mode || x.slot != *slot || std::abs(x.frequency - d.frequency) > frequency_tolerance) continue;
+    if (x.mode != d.mode || x.slot != *slot || std::abs(x.frequency - d.frequency) > state.frequency_tolerance) continue;
     if (x.packed == d.data && x.bits == d.type) return out;
     for (auto it = state.buffers.begin(); it != state.buffers.end();) {
-      if (it->mode == d.mode && std::abs(it->frequency - d.frequency) <= frequency_tolerance) {
+      if (it->mode == d.mode && std::abs(it->frequency - d.frequency) <= state.frequency_tolerance) {
         if (it->header) out.push_back(incomplete(*it, "ambiguous_slot"));
         it = state.buffers.erase(it);
       } else ++it;
@@ -197,16 +204,16 @@ std::vector<ReceiveEvent> DirectedAssembler::accept(const js8core::events::Decod
     out.push_back(incomplete(b, "ambiguous_slot"));
     return out;
   }
-  if (state.seen.size() >= max_seen) state.seen.erase(state.seen.begin());
+  if (state.seen.size() >= state.max_seen) state.seen.erase(state.seen.begin());
   state.seen.push_back({d.mode, d.frequency, *slot, observed, d.data, d.type});
 
   std::vector<std::size_t> matches;
   for (std::size_t i = 0; i < state.buffers.size(); ++i)
     if (state.buffers[i].mode == d.mode &&
-        std::abs(state.buffers[i].frequency - d.frequency) <= frequency_tolerance) matches.push_back(i);
+        std::abs(state.buffers[i].frequency - d.frequency) <= state.frequency_tolerance) matches.push_back(i);
   if (matches.size() > 1) {
     for (auto it = state.buffers.begin(); it != state.buffers.end();) {
-      if (it->mode == d.mode && std::abs(it->frequency - d.frequency) <= frequency_tolerance) {
+      if (it->mode == d.mode && std::abs(it->frequency - d.frequency) <= state.frequency_tolerance) {
         if (it->header) out.push_back(incomplete(*it, "ambiguous_frequency"));
         it = state.buffers.erase(it);
       } else ++it;
@@ -235,7 +242,7 @@ std::vector<ReceiveEvent> DirectedAssembler::accept(const js8core::events::Decod
       return out;
     }
     if (kind == "data" || kind == "fast_data") return out;
-    if (state.buffers.size() >= max_buffers) {
+    if (state.buffers.size() >= state.max_buffers) {
       if (state.buffers.front().header) out.push_back(incomplete(state.buffers.front(), "buffer_limit"));
       state.buffers.erase(state.buffers.begin());
     }
@@ -293,7 +300,7 @@ std::vector<ReceiveEvent> DirectedAssembler::accept(const js8core::events::Decod
     }
     b.text += content;
   }
-  if (b.frames.size() > max_frames || b.text.size() > max_text) {
+  if (b.frames.size() > state.max_frames || b.text.size() > state.max_text) {
     if (b.header) out.push_back(incomplete(b, "buffer_limit"));
     state.buffers.erase(state.buffers.begin() + index); return out;
   }
