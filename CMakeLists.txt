@@ -74,7 +74,7 @@ add_library(js8modem_api STATIC src/api_server.cpp src/receive_events.cpp src/di
 target_link_libraries(js8modem_api PUBLIC js8modem_support js8core::js8core nlohmann_json::nlohmann_json
   PRIVATE Threads::Threads)
 
-add_executable(js8modem src/main.cpp)
+add_executable(js8modem src/main.cpp src/browser_monitor.cpp)
 target_link_libraries(js8modem PRIVATE js8modem_hardware js8modem_api)
 
 option(JS8MODEM_BUILD_TESTS "Build focused offline JS8Modem tests" OFF)

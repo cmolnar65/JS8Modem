@@ -29,6 +29,31 @@ const char* log_level_name(LogLevel level) {
   return "unknown";
 }
 
+std::vector<std::pair<std::uint32_t, std::uint32_t>> parse_monitor_networks(const std::string& value) {
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> result;
+  std::size_t start = 0;
+  while (start <= value.size()) {
+    auto end = value.find(',', start);
+    auto item = trim(std::string_view(value).substr(start, end == std::string::npos ? value.size() - start : end - start));
+    auto slash = item.find('/');
+    const std::string ip(item.substr(0, slash));
+    in_addr address{};
+    if (inet_pton(AF_INET, ip.c_str(), &address) != 1) throw std::runtime_error("Invalid monitor_allow IPv4 address");
+    int bits = 32;
+    if (slash != item.npos) {
+      auto prefix = item.substr(slash + 1);
+      auto [p, ec] = std::from_chars(prefix.data(), prefix.data() + prefix.size(), bits);
+      if (prefix.empty() || ec != std::errc{} || p != prefix.data() + prefix.size() || bits < 0 || bits > 32)
+        throw std::runtime_error("Invalid monitor_allow prefix");
+    }
+    const std::uint32_t mask = bits == 0 ? 0 : 0xffffffffu << (32 - bits);
+    result.emplace_back(ntohl(address.s_addr) & mask, mask);
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  return result;
+}
+
 Config load_config(const std::filesystem::path& path) {
   std::ifstream input(path);
   if (!input) throw std::runtime_error("Cannot open configuration: " + path.string());
@@ -101,6 +126,10 @@ Config load_config(const std::filesystem::path& path) {
     else if (key == "api_max_line_bytes") config.api_max_line_bytes = integer(256, 1048576);
     else if (key == "api_max_output_bytes") config.api_max_output_bytes = integer(1024, 16777216);
     else if (key == "api_pending_frames") config.api_pending_frames = integer(1, 65536);
+    else if (key == "monitor_enabled") config.monitor_enabled = boolean();
+    else if (key == "monitor_bind") config.monitor_bind = value;
+    else if (key == "monitor_port") config.monitor_port = integer(1, 65535);
+    else if (key == "monitor_allow") config.monitor_allow = value;
     else if (key == "tx_enabled") config.tx_enabled = boolean();
     else if (key == "tx_queue_limit") config.tx_queue_limit = integer(1, 256);
     else if (key == "station_callsign") config.station_callsign = value;
@@ -141,6 +170,10 @@ Config load_config(const std::filesystem::path& path) {
   if (config.rig_enabled && config.rig_port.empty())
     throw std::runtime_error("rig_enabled requires an explicit rig_port");
   in_addr address{};
+  in_addr monitor_address{};
+  if (inet_pton(AF_INET, config.monitor_bind.c_str(), &monitor_address) != 1)
+    throw std::runtime_error("monitor_bind must be a numeric IPv4 address");
+  parse_monitor_networks(config.monitor_allow);
   if ((!config.api_bind.empty() || config.api_enabled) &&
       inet_pton(AF_INET, config.api_bind.c_str(), &address) != 1)
     throw std::runtime_error("Set api_bind to a numeric IPv4 address when the API is enabled");

@@ -91,6 +91,8 @@ struct ApiServer::Impl {
   std::thread tx_worker;
   std::atomic<bool> active{false}, engine_running{false};
   std::atomic<int> speed_mask{7};
+  std::atomic<double> runtime_offset;
+  std::function<void(const std::string&)> monitor_sink;
   std::atomic<std::uint64_t> frames{0}, dropped{0}, clients_count{0}, accepted{0};
   std::mutex queue_mutex;
   using Frame = std::variant<js8core::events::Decoded, js8core::events::Js880Decoded>;
@@ -113,10 +115,11 @@ struct ApiServer::Impl {
   std::vector<Client> clients;
   std::chrono::steady_clock::time_point started;
 
-  Impl(const Config& c, Logger& l) : config(c), logger(l), assembler(c) {}
+  Impl(const Config& c, Logger& l) : config(c), logger(l), runtime_offset(c.tx_audio_frequency_hz), assembler(c) {}
 
   void queue_event(std::string type, json payload) noexcept {
     try {
+      if (monitor_sink) monitor_sink(type + " " + payload.dump());
       std::lock_guard lock(queue_mutex);
       if (pending_events.size() >= static_cast<std::size_t>(config.api_pending_frames)) return;
       pending_events.emplace_back(std::move(type), std::move(payload));
@@ -317,6 +320,7 @@ struct ApiServer::Impl {
         const auto value = payload["audio_frequency_hz"].get<double>();
         if (!std::isfinite(value) || value < 100.0 || value > 4000.0) { error("invalid_request", "audio_frequency_hz must be 100 through 4000 Hz"); return; }
         config.tx_audio_frequency_hz = value;
+        runtime_offset.store(value);
         logger.write(LogLevel::Debug, "TX audio offset changed to " + std::to_string(value) + " Hz");
         enqueue(c, envelope("RESPONSE", id, {{"audio_frequency_hz", value}, {"persistent", false}}));
       } else if (type == "STATION.GET_CALLSIGN") {
@@ -342,6 +346,9 @@ struct ApiServer::Impl {
         }
         std::size_t position = 0;
         { std::lock_guard lock(tx_mutex); position = tx_queue.size(); }
+        try {
+          if (monitor_sink) monitor_sink("TX.MESSAGE " + json{{"request_id", tx.id}, {"text", tx.text}}.dump());
+        } catch (...) {}
         queue_event("TX.QUEUED", {{"request_id", tx.id}, {"position", position}}); tx_ready.notify_one();
         enqueue(c, envelope("RESPONSE", id, {{"accepted", true}, {"request_id", tx.id}, {"status", "queued"}}));
       } else if (type == "TX.CANCEL") {
@@ -589,6 +596,8 @@ void ApiServer::set_runtime(js8core::Js8Engine* engine, RigControlAdapter* rig) 
 }
 bool ApiServer::running() const { return impl_->active.load(); }
 int ApiServer::bound_port() const { return impl_->port; }
+double ApiServer::tx_offset() const { return impl_->runtime_offset.load(); }
+void ApiServer::set_monitor_sink(std::function<void(const std::string&)> sink) { impl_->monitor_sink = std::move(sink); }
 
 namespace {
 template<class State, class Frame>

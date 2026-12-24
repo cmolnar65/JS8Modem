@@ -5,6 +5,8 @@
 #include "js8modem/hardware.hpp"
 #include <js8core/engine.hpp>
 #include <memory>
+#include <functional>
+#include <string>
 
 namespace js8modem {
 
@@ -22,6 +24,8 @@ class ApiServer {
   void publish(const js8core::events::Js880Decoded& frame) noexcept;
   bool running() const;
   int bound_port() const;
+  double tx_offset() const;
+  void set_monitor_sink(std::function<void(const std::string&)> sink);
 
  private:
   struct Impl;

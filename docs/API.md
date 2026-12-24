@@ -185,3 +185,9 @@ cancellation removes the request before start.
 that hardware has settled. Query rig status to read the latest reported state.
 Mode and offset changes apply to the current process and are restored from
 configuration after restart. Capability discovery reports whether TX is enabled.
+
+## Browser monitor
+
+The optional read-only browser monitor is a separate HTTP listener, not an
+extension of this JSON TCP protocol. Its network allowlist and operational
+limits are documented in [configuration](CONFIGURATION.md#browser-monitor).

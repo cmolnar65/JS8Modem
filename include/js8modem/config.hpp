@@ -3,6 +3,9 @@
 #include <filesystem>
 #include <map>
 #include <string>
+#include <vector>
+#include <cstdint>
+#include <utility>
 
 namespace js8modem {
 
@@ -31,6 +34,10 @@ struct Config {
   int api_max_line_bytes = 65536;
   int api_max_output_bytes = 262144;
   int api_pending_frames = 1024;
+  bool monitor_enabled = false;
+  std::string monitor_bind = "127.0.0.1";
+  int monitor_port = 18083;
+  std::string monitor_allow = "127.0.0.1/32";
   bool tx_enabled = false;
   int tx_queue_limit = 16;
   std::string station_callsign;
@@ -48,6 +55,7 @@ struct Config {
 };
 
 Config load_config(const std::filesystem::path& path);
+std::vector<std::pair<std::uint32_t, std::uint32_t>> parse_monitor_networks(const std::string& value);
 const char* log_level_name(LogLevel level);
 
 }  // namespace js8modem

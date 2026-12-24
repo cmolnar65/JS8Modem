@@ -44,3 +44,10 @@ See the [TCP API reference](docs/API.md), [hardware integration](docs/HARDWARE.m
 ## License
 
 JS8Modem is GPL-3.0-only. JS8Core and its bundled components retain their upstream terms. See `LICENSE`, `docs/THIRD_PARTY_NOTICES.txt` and the upstream JS8Core license and notice.
+
+## Browser monitor
+
+An optional read-only browser monitor displays receive traffic, transmission events, audio spectrum,
+waterfall, and live journal-style logs. It is disabled by default. See
+[browser monitor configuration](docs/CONFIGURATION.md#browser-monitor) for
+binding, network access, and its security and display limitations.

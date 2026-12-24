@@ -34,6 +34,17 @@ relevant changes.
 
 ## Outstanding verification
 
+- [ ] Build the browser monitor on a provisioned host and add/run focused
+  regression checks when authorized: configuration and CIDR validation,
+  default-disabled and loopback behavior, permitted and denied client networks,
+  request bounds, slow clients, and read-only endpoints.
+- [ ] Verify spectrum and waterfall frequency scale, dial frequency and runtime
+  TX offset on KO4YAW; check received frame and assembled observation display,
+  reconnect, pause/clear, and live journal-style output at each log level.
+- [ ] Verify multiple browser clients and load do not disrupt capture, rig/PTT,
+  receive decoding, or the existing authenticated TCP API. Confirm upgrade
+  preserves the existing configuration and service shutdown closes the monitor.
+
 - [ ] Add and run encoded-frame regression coverage for valid custom group
   destinations (including @IDARES), standard groups, standard and compound
   station callsigns, and compound identity sequences. Cover invalid group

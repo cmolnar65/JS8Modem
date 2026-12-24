@@ -3,6 +3,7 @@
 #include "js8modem/hardware.hpp"
 #include "js8modem/api_server.hpp"
 #include "js8modem/core_error.hpp"
+#include "js8modem/browser_monitor.hpp"
 #include <js8core/engine.hpp>
 
 #include <atomic>
@@ -96,9 +97,12 @@ int main(int argc, char** argv) {
     if (config.api_enabled) {
       api = std::make_unique<js8modem::ApiServer>(config, logger);
     }
+    std::unique_ptr<js8modem::BrowserMonitor> monitor;
+    if (config.monitor_enabled) monitor = std::make_unique<js8modem::BrowserMonitor>(config, rig.get(), api.get());
     std::atomic<bool> failed{false};
     js8core::EngineCallbacks callbacks;
-    callbacks.on_event = [&api](const js8core::events::Variant& event) {
+    callbacks.on_event = [&api, &monitor](const js8core::events::Variant& event) {
+      if (monitor) monitor->publish(event);
       if (!api) return;
       if (const auto* frame = std::get_if<js8core::events::Decoded>(&event)) api->publish(*frame);
       else if (const auto* frame = std::get_if<js8core::events::Js880Decoded>(&event)) api->publish(*frame);
@@ -120,6 +124,12 @@ int main(int argc, char** argv) {
       logger.write(js8modem::LogLevel::Error, "Could not start JS8Core");
       return 1;
     }
+    if (monitor) {
+      monitor->start();
+      logger.set_sink([&monitor](const std::string& line) { monitor->log(line); });
+      if (api) api->set_monitor_sink([&monitor](const std::string& line) { monitor->tx_event(line); });
+      logger.write(js8modem::LogLevel::Info, "Browser monitor listening on " + config.monitor_bind + ":" + std::to_string(config.monitor_port));
+    }
     if (api) {
       api->set_runtime(engine.get(), rig.get());
       api->start();
@@ -134,6 +144,8 @@ int main(int argc, char** argv) {
     }
     engine->stop();
     logger.write(js8modem::LogLevel::Info, "JS8Modem stopped");
+    logger.set_sink({});
+    if (monitor) monitor->stop();
     return failed.load() ? 1 : 0;
   } catch (const std::exception& error) {
     std::cerr << "js8modem: " << error.what() << '\n';

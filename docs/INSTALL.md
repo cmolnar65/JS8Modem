@@ -47,3 +47,11 @@ Use `sudo systemctl enable js8modem` if you want it to start at boot.
 Install a newer local package with `sudo apt install ./PACKAGE.deb`. The configuration is a Debian conffile, so dpkg preserves local changes according to its normal conffile handling. Stop the service before upgrading and start it again when ready.
 
 Use `sudo apt remove js8modem` to remove the package while retaining configuration. Use `sudo apt purge js8modem` to remove the package configuration as well.
+
+## Browser monitor
+
+The optional read-only browser monitor is built into the executable. To enable
+it without replacing an existing `/etc/js8modem/js8modem.conf`, add the
+`monitor_*` settings described in [configuration](CONFIGURATION.md), validate
+with `js8modem --config /etc/js8modem/js8modem.conf --check-config`, and
+restart the service. Debian conffile handling preserves local configuration.

@@ -74,3 +74,37 @@ API tokens and decoded message text. See [hardware integration](HARDWARE.md)
 for device selection and the ko4yaw rigctld example.
 
 Non-loopback binding requires a token. See the [API reference](API.md) for authentication and secure access.
+
+## Browser monitor
+
+The optional browser monitor is read-only and disabled by default. Add these
+settings to an existing configuration; no other settings need to be replaced:
+
+```ini
+monitor_enabled=true
+monitor_bind=0.0.0.0
+monitor_port=18083
+monitor_allow=127.0.0.1/32,192.168.2.0/24
+```
+
+`monitor_bind` is the numeric IPv4 interface address; `0.0.0.0` listens on
+all IPv4 interfaces. `monitor_allow` is a comma-separated list of IPv4
+addresses or CIDR networks allowed to connect, checked against the direct peer
+address. The default is `127.0.0.1/32` and does not permit LAN access. Choose a
+free port from 1 through 65535. Changes require a service restart. Open
+`http://<modem-host-address>:18083/` from an allowed device.
+
+The traffic panel includes received frames and assembly observations, and
+transmission lifecycle events when the TCP API is enabled. The monitor has no
+login or encryption: every allowed address can see decoded
+traffic and logs. Use a trusted network or secure tunnel; do not expose it to
+the Internet. An IPv4 allowlist is not user authentication. The browser monitor
+is separate from the authenticated TCP API and cannot issue modem commands.
+
+The spectrum and waterfall show received audio frequencies up to 4 kHz, using
+JS8Core spectrum snapshots. The displayed USB RF value is the rig dial
+frequency plus the current default TX audio offset; it is not a wideband RF
+spectrum and does not account for LSB or other rig modes. Frame and log history
+is bounded and can drop under load or while a browser is paused. Browser logs
+follow `log_level`; use `log_level=debug` for debug messages. The monitor does
+not read historical journal entries.
