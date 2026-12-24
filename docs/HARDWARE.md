@@ -32,6 +32,19 @@ These settings are an example and are not enabled by default. Keep the existing 
 
 The rig adapter polls frequency, mode and PTT, retries disconnected control links, and never replays a queued key-up after reconnect. It attempts to release application-owned PTT on shutdown or failure. If PTT release cannot be confirmed, check the radio locally.
 
+For a queued transmission, the journal reports when PTT is waiting for the first
+capture buffer, when a PTT-on command is sent through Hamlib, and whether Hamlib
+confirms it. `ALSA capture connected and started` indicates that the capture stream started;
+`ALSA capture receiving audio buffers` confirms that a buffer arrived. If PTT remains
+unconfirmed, inspect the rigctld service and physical PTT path. The settle interval
+begins only after PTT is observed on; it also applies when confirmation arrives
+in a later poll.
+
+A JS8Core PTT deadline or readiness-loss abort fails that transmission without
+stopping JS8Modem. Other core errors retain fatal handling. `TX.ERROR` reports an
+unsuccessful transmission; a queued request does not establish that the radio
+keyed or that any signal was transmitted.
+
 Transmission remains disabled until `tx_enabled=true` and explicit audio, rig,
 callsign and grid settings are present. `TX.START` reflects JS8Core audio
 modulation beginning and `TX.END` reflects modem completion. Neither event

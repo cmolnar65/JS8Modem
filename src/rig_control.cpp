@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <utility>
 
@@ -46,7 +47,10 @@ class RigControl final : public RigControlAdapter {
   void apply(const js8core::RigState& desired, unsigned) override {
     {
       std::lock_guard lock(mutex_);
-      if (stopping_ || !online_) return;
+      if (stopping_ || !online_) {
+        if (desired.ptt) logger_.write(LogLevel::Warn, "PTT request dropped: rig is offline");
+        return;
+      }
       if (commands_.size() >= 32) {
         commands_.clear();
         overflow_ = true;
@@ -119,9 +123,23 @@ class RigControl final : public RigControlAdapter {
     device_->close();
   }
 
+  void confirm_ptt(js8core::RigState& state) {
+    if (!awaiting_ptt_confirmation_ || !state.ptt) return;
+    logger_.write(LogLevel::Info, "PTT on confirmed by Hamlib; settling");
+    if (ptt_settle_ms_ > 0)
+      std::this_thread::sleep_for(std::chrono::milliseconds(ptt_settle_ms_));
+    if (ready_ && !ready_->load()) throw std::runtime_error("Audio capture lost while keyed");
+    state = device_->read();
+    if (state.ptt) {
+      awaiting_ptt_confirmation_ = false;
+      logger_.write(LogLevel::Info, "PTT ready after settle interval");
+    }
+  }
+
   void run() {
     bool connected = false;
     js8core::RigState last{};
+    std::optional<Command> pending_key;
     auto next_poll = std::chrono::steady_clock::now();
     for (;;) {
       {
@@ -157,6 +175,16 @@ class RigControl final : public RigControlAdapter {
           commands.swap(commands_);
         }
         if (overflow) throw std::runtime_error("Rig command queue overflow");
+        if (pending_key && std::any_of(commands.begin(), commands.end(),
+                                       [](const Command& command) { return !command.state.ptt; })) {
+          pending_key.reset();
+          logger_.write(LogLevel::Warn, "PTT request cancelled while waiting for audio capture");
+        }
+        if (pending_key && (!ready_ || ready_->load())) {
+          commands.push_front(*pending_key);
+          pending_key.reset();
+          logger_.write(LogLevel::Info, "Audio capture ready for PTT");
+        }
         if (key_may_be_on_ && ready_ && !ready_->load())
           throw std::runtime_error("Audio capture lost while keyed");
         for (const auto& command : commands) {
@@ -165,24 +193,18 @@ class RigControl final : public RigControlAdapter {
             std::lock_guard lock(mutex_);
             if (stopping_) break;
           }
-          if (desired.ptt && ready_ && !ready_->load()) {
-            // Capture startup is asynchronous. Preserve the PTT request until
-            // the input adapter has delivered a buffer instead of disconnecting
-            // rig control during normal audio startup.
-            bool cancelled = false;
-            std::unique_lock lock(mutex_);
-            while (!stopping_ && !ready_->load()) {
-              cancelled = std::any_of(commands_.begin(), commands_.end(),
-                                      [](const Command& queued) { return !queued.state.ptt; });
-              if (cancelled) break;
-              wake_.wait_for(lock, std::chrono::milliseconds(50));
-            }
-            if (stopping_) break;
-            if (cancelled) continue;
+          if (!desired.ptt && pending_key) {
+            pending_key.reset();
+            logger_.write(LogLevel::Warn, "PTT request cancelled while waiting for audio capture");
           }
-          const bool ptt_was_on = last.ptt;
+          if (desired.ptt && ready_ && !ready_->load()) {
+            if (!pending_key) logger_.write(LogLevel::Info, "PTT waiting for first audio capture buffer");
+            pending_key = command;
+            continue;
+          }
           if (!desired.ptt && (last.ptt || key_may_be_on_)) {
             device_->set_ptt(false);
+            awaiting_ptt_confirmation_ = false;
             last.ptt = false;
           }
           if (command.tune && desired.rx_frequency != last.rx_frequency)
@@ -191,17 +213,21 @@ class RigControl final : public RigControlAdapter {
             device_->set_mode(desired.mode);
           if (desired.ptt && !last.ptt) {
             key_may_be_on_ = true;
+            awaiting_ptt_confirmation_ = true;
+            logger_.write(LogLevel::Info, "PTT on requested through Hamlib");
             device_->set_ptt(true);
           }
           last = device_->read();
-          if (desired.ptt && !ptt_was_on && last.ptt && ptt_settle_ms_ > 0)
-            std::this_thread::sleep_for(std::chrono::milliseconds(ptt_settle_ms_));
+          confirm_ptt(last);
+          if (desired.ptt && !last.ptt)
+            logger_.write(LogLevel::Warn, "PTT on not yet confirmed by Hamlib");
           if (!desired.ptt && !last.ptt) key_may_be_on_ = false;
           last.online = true;
           publish(last);
         }
         if (commands.empty() && (status || std::chrono::steady_clock::now() >= next_poll)) {
           last = device_->read();
+          confirm_ptt(last);
           last.online = true;
           publish(last);
         }
@@ -210,6 +236,8 @@ class RigControl final : public RigControlAdapter {
       } catch (const std::exception& e) {
         logger_.write(LogLevel::Warn, std::string("Rig unavailable: ") + e.what());
         publish({});
+        awaiting_ptt_confirmation_ = false;
+        pending_key.reset();
         unkey_and_close();
         connected = false;
         std::unique_lock lock(mutex_);
@@ -237,6 +265,7 @@ class RigControl final : public RigControlAdapter {
   js8core::RigState published_{};
   std::deque<Command> commands_;
   bool stopping_ = true, online_ = false, status_requested_ = false, overflow_ = false;
+  bool awaiting_ptt_confirmation_ = false;
   bool key_may_be_on_ = false;  // Worker-owned, retained across reconnects.
 };
 }  // namespace

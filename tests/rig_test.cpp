@@ -14,8 +14,8 @@ namespace {
 struct Simulation {
   std::mutex mutex;
   js8core::RigState state{true, 14078000, 14078000, js8core::Mode::USB, js8core::Split::Off, false};
-  int opens = 0;
-  bool fail_open = true, fail_read = false;
+  int opens = 0, reads = 0;
+  bool fail_open = true, fail_read = false, delay_key_confirmation = false;
   std::vector<bool> keys;
 };
 class FakeRig final : public js8modem::RigDevice {
@@ -29,6 +29,7 @@ class FakeRig final : public js8modem::RigDevice {
   void close() noexcept override {}
   js8core::RigState read() override {
     std::lock_guard lock(sim_.mutex);
+    ++sim_.reads;
     if (std::exchange(sim_.fail_read, false)) throw std::runtime_error("simulated disconnect");
     return sim_.state;
   }
@@ -42,7 +43,7 @@ class FakeRig final : public js8modem::RigDevice {
   }
   void set_ptt(bool on) override {
     std::lock_guard lock(sim_.mutex);
-    sim_.state.ptt = on;
+    if (!on || !sim_.delay_key_confirmation) sim_.state.ptt = on;
     sim_.keys.push_back(on);
   }
  private:
@@ -101,10 +102,57 @@ int main() {
   desired.ptt = true;
   rig->apply(desired, 3);
   await([&] { return snapshot().ptt; });
+  desired = snapshot();
+  desired.ptt = false;
+  rig->apply(desired, 4);
+  await([&] { return !snapshot().ptt; });
+  {
+    std::lock_guard lock(sim.mutex);
+    sim.delay_key_confirmation = true;
+  }
+  desired.ptt = true;
+  rig->apply(desired, 5);
+  await([&] { std::lock_guard lock(sim.mutex); return sim.keys.size() == 7; });
+  {
+    std::lock_guard lock(sim.mutex);
+    sim.state.ptt = true;
+  }
+  std::this_thread::sleep_for(100ms);
+  if (snapshot().ptt) throw std::runtime_error("Delayed confirmation bypassed settle interval");
+  await([&] { return snapshot().ptt; });
   rig->stop();
   {
     std::lock_guard lock(sim.mutex);
-    if (sim.state.ptt || sim.keys != std::vector<bool>{true, false, true, false, true, false})
+    if (sim.state.ptt || sim.keys != std::vector<bool>{true, false, true, false, true, false, true, false})
       throw std::runtime_error("PTT was not safely released");
   }
+  // An unavailable capture device must not freeze status polling or allow a
+  // cancelled request to key the rig when audio later becomes available.
+  Simulation waiting;
+  waiting.fail_open = false;
+  auto capture = std::make_shared<std::atomic<bool>>(false);
+  auto rig2 = js8modem::make_rig_control(std::make_unique<FakeRig>(waiting), 20, 30, logger, capture, 0);
+  std::mutex second_mutex;
+  js8core::RigState second;
+  auto second_snapshot = [&] { std::lock_guard lock(second_mutex); return second; };
+  rig2->start([&](const auto& state) { std::lock_guard lock(second_mutex); second = state; }, {});
+  await([&] { return second_snapshot().online; });
+  auto key = second_snapshot(); key.ptt = true;
+  rig2->apply(key, 1);
+  int reads_before;
+  { std::lock_guard lock(waiting.mutex); reads_before = waiting.reads; }
+  await([&] { std::lock_guard lock(waiting.mutex); return waiting.reads >= reads_before + 2; });
+  auto unkey = key; unkey.ptt = false;
+  rig2->apply(unkey, 2);
+  std::this_thread::sleep_for(100ms);
+  capture->store(true);
+  std::this_thread::sleep_for(100ms);
+  { std::lock_guard lock(waiting.mutex); if (!waiting.keys.empty()) throw std::runtime_error("Cancelled PTT keyed the rig"); }
+  capture->store(false);
+  rig2->apply(key, 3);
+  std::this_thread::sleep_for(100ms);
+  { std::lock_guard lock(waiting.mutex); if (!waiting.keys.empty()) throw std::runtime_error("PTT keyed without capture"); }
+  capture->store(true);
+  await([&] { return second_snapshot().ptt; });
+  rig2->stop();
 }

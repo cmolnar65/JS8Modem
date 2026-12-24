@@ -88,7 +88,12 @@ class AlsaInput final : public js8core::AudioInput {
     while (running_.load()) {
       try {
         pcm.open(config_.audio_input_device, SND_PCM_STREAM_CAPTURE, rate, config_.audio_latency_us);
-        logger_.write(LogLevel::Info, "ALSA capture connected");
+        // Nonblocking capture can remain PREPARED indefinitely after an
+        // initial EAGAIN. Start it explicitly before waiting for samples.
+        const int start_rc = snd_pcm_start(pcm.get());
+        if (start_rc < 0) Pcm::fail(start_rc);
+        logger_.write(LogLevel::Info, "ALSA capture connected and started");
+        bool first_buffer = true;
         while (running_.load()) {
           const auto n = snd_pcm_readi(pcm.get(), samples.data(), count);
           if (n == -EAGAIN || n == -EINTR || n == 0) {
@@ -102,6 +107,10 @@ class AlsaInput final : public js8core::AudioInput {
           js8core::AudioInputBuffer buffer{
               std::as_bytes(data), params.format, js8core::SteadyClock::now() - pcm.delay(rate) - duration};
           if (ready_) ready_->store(true);
+          if (first_buffer) {
+            logger_.write(LogLevel::Info, "ALSA capture receiving audio buffers");
+            first_buffer = false;
+          }
           frames(buffer);
         }
       } catch (const std::exception& e) {

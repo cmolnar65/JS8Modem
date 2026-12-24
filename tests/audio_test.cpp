@@ -23,7 +23,8 @@ int main() {
   js8modem::Logger logger(js8modem::LogLevel::Error);
   js8core::AudioStreamParams params{{48000, 1, js8core::SampleType::Int16}, 960};
   std::atomic<int> captures{0}, plays{0}, errors{0};
-  auto input = js8modem::make_alsa_input(config, logger);
+  auto capture_ready = std::make_shared<std::atomic<bool>>(false);
+  auto input = js8modem::make_alsa_input(config, logger, capture_ready);
   auto output = js8modem::make_alsa_output(config, logger);
   auto error = [&](std::string_view) { ++errors; };
   if (!input->start(params, [&](const auto& b) {
@@ -37,8 +38,9 @@ int main() {
         std::this_thread::sleep_for(1ms);
         return b.data.size();
       }, error)) throw std::runtime_error("Null playback failed");
-  await([&] { return captures >= 3 && plays >= 3; });
+  await([&] { return captures >= 3 && plays >= 3 && capture_ready->load(); });
   input->stop();
+  if (capture_ready->load()) throw std::runtime_error("Capture readiness remained set after stop");
   output->stop();
   if (errors) throw std::runtime_error("Audio callback error");
   config.audio_output_device = "missing_test_pcm";

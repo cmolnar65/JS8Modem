@@ -2,6 +2,7 @@
 #include "js8modem/log.hpp"
 #include "js8modem/hardware.hpp"
 #include "js8modem/api_server.hpp"
+#include "js8modem/core_error.hpp"
 #include <js8core/engine.hpp>
 
 #include <atomic>
@@ -106,7 +107,7 @@ int main(int argc, char** argv) {
       logger.write(convert_level(level), message);
     };
     callbacks.on_error = [&logger, &failed](std::string_view message) {
-      failed.store(true);
+      if (!js8modem::is_recoverable_tx_error(message)) failed.store(true);
       logger.write(js8modem::LogLevel::Error, message);
     };
     js8core::EngineDependencies dependencies;
