@@ -4,6 +4,9 @@ Description=JS8Modem headless JS8 modem
 [Service]
 Type=simple
 ExecStart=/usr/bin/js8modem --config /etc/js8modem/js8modem.conf
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=js8modem
 DynamicUser=yes
 SupplementaryGroups=audio dialout
 NoNewPrivileges=yes

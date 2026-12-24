@@ -37,6 +37,9 @@ journalctl -u js8modem
 sudo systemctl stop js8modem
 ```
 
+For live debug detail, set `log_level=debug` in the configuration and restart
+the service, then run `journalctl -fu js8modem`.
+
 Use `sudo systemctl enable js8modem` if you want it to start at boot.
 
 ## Upgrade and removal

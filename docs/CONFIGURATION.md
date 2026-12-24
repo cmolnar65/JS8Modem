@@ -7,7 +7,7 @@ The format is one `key=value` per line. Blank lines and lines beginning with `#`
 | Key | Default | Accepted values |
 | --- | --- | --- |
 | sample_rate_hz | 48000 | 12000, 24000, 44100, 48000 |
-| log_level | info | debug, info, warn, error |
+| log_level | info | debug, info, warn, error; debug adds API request, receive event and decoded frame metadata to the journal |
 | audio_enabled | false | true, false |
 | audio_latency_us | 100000 | 1000 through 2000000 microseconds |
 | audio_input_device | empty | Explicit ALSA PCM name |
@@ -66,6 +66,10 @@ frames. Wider tolerances increase the chance of ambiguous signals. Timeout
 grace is added to two submode periods. Retention controls both duplicate
 history age and acceptable decode timestamp age. Enabling audio requires both PCM names. Enabling rig control requires a port. Transmission requires audio and rig control.
 
-Logs go to standard error in UTC. Under systemd use `journalctl -u js8modem`. See [hardware integration](HARDWARE.md) for device selection and the ko4yaw rigctld example.
+Logs go to standard error in UTC. Under systemd, both output streams are sent to
+the journal with identifier `js8modem`. Set `log_level=debug`, restart the
+service, and follow activity with `journalctl -fu js8modem`. Debug records omit
+API tokens and decoded message text. See [hardware integration](HARDWARE.md)
+for device selection and the ko4yaw rigctld example.
 
 Non-loopback binding requires a token. See the [API reference](API.md) for authentication and secure access.

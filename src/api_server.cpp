@@ -21,6 +21,7 @@
 #include <set>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
 #include <vector>
 #include <variant>
 
@@ -249,12 +250,15 @@ struct ApiServer::Impl {
       if (type == "AUTH") {
         if (!payload.contains("token") || !payload["token"].is_string() ||
             !token_matches(payload["token"].get<std::string>(), config.api_token)) {
+          logger.write(LogLevel::Warn, "API authentication failed");
           error("authentication_failed", "Invalid credentials"); return;
         }
         c.authenticated = true;
+        logger.write(LogLevel::Info, "API client authenticated");
         enqueue(c, envelope("RESPONSE", id, {{"authenticated", true}})); return;
       }
       if (!c.authenticated) { error("authentication_required", "Authenticate first"); return; }
+      logger.write(LogLevel::Debug, "API request " + type);
       if (type == "PING") {
         enqueue(c, envelope("RESPONSE", id, {{"pong", true}}));
       } else if (type == "MODEM.GET_CAPABILITIES") {
@@ -291,6 +295,7 @@ struct ApiServer::Impl {
         if (!payload.contains("frequency_hz") || !payload["frequency_hz"].is_number_unsigned() && !payload["frequency_hz"].is_number_integer()) { error("invalid_request", "frequency_hz must be a positive integer"); return; }
         const auto frequency = payload["frequency_hz"].get<std::uint64_t>();
         if (frequency == 0 || !rig || !rig->set_frequency(frequency)) { error("rig_unavailable", "Rig is offline or frequency is invalid"); return; }
+        logger.write(LogLevel::Debug, "Rig frequency change accepted: " + std::to_string(frequency) + " Hz");
         enqueue(c, envelope("RESPONSE", id, {{"accepted", true}, {"frequency_hz", frequency}}));
       } else if (type == "MODE.GET_SPEED") {
         enqueue(c, envelope("RESPONSE", id, {{"speeds", mode_names(speed_mask.load())}}));
@@ -303,6 +308,7 @@ struct ApiServer::Impl {
         }
         if (!mask) { error("invalid_request", "speeds must contain A, B or E"); return; }
         speed_mask.store(mask); if (engine) engine->set_submodes(core_mode_mask(mask));
+        logger.write(LogLevel::Debug, "JS8 speed selection changed");
         enqueue(c, envelope("RESPONSE", id, {{"speeds", mode_names(mask)}}));
       } else if (type == "MODEM.GET_OFFSET") {
         enqueue(c, envelope("RESPONSE", id, {{"audio_frequency_hz", config.tx_audio_frequency_hz}}));
@@ -311,6 +317,7 @@ struct ApiServer::Impl {
         const auto value = payload["audio_frequency_hz"].get<double>();
         if (!std::isfinite(value) || value < 100.0 || value > 4000.0) { error("invalid_request", "audio_frequency_hz must be 100 through 4000 Hz"); return; }
         config.tx_audio_frequency_hz = value;
+        logger.write(LogLevel::Debug, "TX audio offset changed to " + std::to_string(value) + " Hz");
         enqueue(c, envelope("RESPONSE", id, {{"audio_frequency_hz", value}, {"persistent", false}}));
       } else if (type == "STATION.GET_CALLSIGN") {
         enqueue(c, envelope("RESPONSE", id, {{"callsign", config.station_callsign}}));
@@ -400,11 +407,20 @@ struct ApiServer::Impl {
   }
 
   void broadcast(const std::vector<ReceiveEvent>& events) {
-    for (const auto& [type, payload] : events) {
-      const auto message = envelope(type, nullptr, payload);
-      for (auto& c : clients)
-        if (c.authenticated && c.subscriptions.contains(type)) enqueue(c, message);
+    for (const auto& [type, payload] : events) broadcast_one(type, payload);
+  }
+
+  void broadcast_one(const std::string& type, const json& payload) {
+    if (type.starts_with("TX.")) {
+      const auto request_id = payload.value("request_id", std::string());
+      const auto level = type == "TX.ERROR" ? LogLevel::Warn : type == "TX.FRAME" ? LogLevel::Debug : LogLevel::Info;
+      logger.write(level, type + (request_id.empty() ? "" : " request_id=" + request_id));
+    } else {
+      logger.write(LogLevel::Debug, "Receive event " + type);
     }
+    const auto message = envelope(type, nullptr, payload);
+    for (auto& c : clients)
+      if (c.authenticated && c.subscriptions.contains(type)) enqueue(c, message);
   }
 
   void distribute() {
@@ -416,11 +432,16 @@ struct ApiServer::Impl {
       events.swap(pending_events);
     }
     for (const auto& [type, payload] : events) {
-      const auto message = envelope(type, nullptr, payload);
-      for (auto& c : clients) if (c.authenticated && c.subscriptions.contains(type)) enqueue(c, message);
+      broadcast_one(type, payload);
     }
     for (const auto& [frame, observed] : batch) {
       std::visit([&](const auto& f) {
+        if constexpr (std::is_same_v<std::decay_t<decltype(f)>, js8core::events::Decoded>) {
+          logger.write(LogLevel::Debug, "Decoded JS8 frame mode=" + std::to_string(f.mode) +
+              " snr_db=" + std::to_string(f.snr) + " offset_hz=" + std::to_string(f.frequency));
+        } else {
+          logger.write(LogLevel::Debug, "Decoded JS8-80/160 frame");
+        }
         auto events = receive_events(f, utc_timestamp(observed));
         broadcast(events);
         if constexpr (std::is_same_v<std::decay_t<decltype(f)>, js8core::events::Decoded>) {
@@ -473,6 +494,7 @@ struct ApiServer::Impl {
             c.authenticated = config.api_token.empty();
             clients.push_back(std::move(c));
             ++accepted;
+            logger.write(LogLevel::Debug, "API client connected");
           }
         }
         clients_count.store(clients.size());
