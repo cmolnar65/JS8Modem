@@ -1,6 +1,6 @@
 # Linux hardware integration
 
-JS8Modem uses ALSA for mono signed 16-bit audio and Hamlib 4.x for CAT and PTT. Hardware is disabled in the default configuration. No TCP application API or transmission command is available in Phase 2.
+JS8Modem uses ALSA for mono signed 16-bit audio and Hamlib 4.x for CAT and PTT. Hardware is disabled in the default configuration. The TCP API exposes receive events and diagnostics. No network transmission command is available in Phase 3.
 
 ## Audio
 

@@ -28,7 +28,8 @@ int main(int argc, char** argv) {
                                  "log_level=info\nlog_level=debug",
                                  "sample_rate_hz=12000\nsample_rate_hz=24000",
                                  "audio_enabled=true", "rig_enabled=true", "rig_poll_ms=0",
-                                 "audio_enabled=yes", "reconnect_ms=1"}) {
+                                 "audio_enabled=yes", "reconnect_ms=1", "api_port=0", "api_bind=localhost",
+                                 "api_bind=0.0.0.0", "api_token=short"}) {
       write(invalid);
       bool rejected = false;
       try { (void)js8modem::load_config(path); }

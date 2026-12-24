@@ -1,6 +1,7 @@
 #include "js8modem/config.hpp"
 #include "js8modem/log.hpp"
 #include "js8modem/hardware.hpp"
+#include "js8modem/api_server.hpp"
 #include <js8core/engine.hpp>
 
 #include <atomic>
@@ -85,8 +86,18 @@ int main(int argc, char** argv) {
       rig = js8modem::make_rig_control(js8modem::make_hamlib_device(config),
                                       config.rig_poll_ms, config.reconnect_ms, logger, capture_ready);
     }
+    std::unique_ptr<js8modem::ApiServer> api;
+    if (config.api_enabled) {
+      api = std::make_unique<js8modem::ApiServer>(config, logger);
+      api->start();
+    }
     std::atomic<bool> failed{false};
     js8core::EngineCallbacks callbacks;
+    callbacks.on_event = [&api](const js8core::events::Variant& event) {
+      if (!api) return;
+      if (const auto* frame = std::get_if<js8core::events::Decoded>(&event)) api->publish(*frame);
+      else if (const auto* frame = std::get_if<js8core::events::Js880Decoded>(&event)) api->publish(*frame);
+    };
     callbacks.on_log = [&logger](js8core::LogLevel level, std::string_view message) {
       logger.write(convert_level(level), message);
     };
@@ -104,9 +115,15 @@ int main(int argc, char** argv) {
       logger.write(js8modem::LogLevel::Error, "Could not start JS8Core");
       return 1;
     }
+    if (api) api->set_engine_running(true);
     logger.write(js8modem::LogLevel::Info, "JS8Modem started");
-    while (!stopping && !failed.load()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    while (!stopping && !failed.load() && (!api || api->running())) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     engine->stop();
+    if (api) {
+      if (!api->running()) failed.store(true);
+      api->set_engine_running(false);
+      api->stop();
+    }
     logger.write(js8modem::LogLevel::Info, "JS8Modem stopped");
     return failed.load() ? 1 : 0;
   } catch (const std::exception& error) {

@@ -1,5 +1,6 @@
 #include "js8modem/config.hpp"
 
+#include <arpa/inet.h>
 #include <charconv>
 #include <fstream>
 #include <stdexcept>
@@ -78,6 +79,10 @@ Config load_config(const std::filesystem::path& path) {
     else if (key == "rig_baud") config.rig_baud = integer(0, 4000000);
     else if (key == "rig_poll_ms") config.rig_poll_ms = integer(100, 60000);
     else if (key == "reconnect_ms") config.reconnect_ms = integer(500, 300000);
+    else if (key == "api_enabled") config.api_enabled = boolean();
+    else if (key == "api_bind") config.api_bind = value;
+    else if (key == "api_port") config.api_port = integer(1, 65535);
+    else if (key == "api_token") config.api_token = value;
     else fail("Unknown configuration key");
   }
   if (input.bad()) throw std::runtime_error("Cannot read configuration: " + path.string());
@@ -85,6 +90,13 @@ Config load_config(const std::filesystem::path& path) {
     throw std::runtime_error("audio_enabled requires explicit audio_input_device and audio_output_device");
   if (config.rig_enabled && config.rig_port.empty())
     throw std::runtime_error("rig_enabled requires an explicit rig_port");
+  in_addr address{};
+  if (inet_pton(AF_INET, config.api_bind.c_str(), &address) != 1)
+    throw std::runtime_error("api_bind must be a numeric IPv4 address");
+  if (config.api_enabled && (ntohl(address.s_addr) >> 24) != 127 && config.api_token.size() < 16)
+    throw std::runtime_error("Non-loopback API binding requires an api_token of at least 16 characters");
+  if (!config.api_token.empty() && config.api_token.size() < 16)
+    throw std::runtime_error("api_token must be empty or at least 16 characters");
   return config;
 }
 }  // namespace js8modem

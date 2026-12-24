@@ -2,7 +2,7 @@
 
 ## Ubuntu package
 
-Build on the target Ubuntu release and architecture, or use a compatible build environment. Install build tools with `sudo apt install build-essential cmake dpkg-dev file pkg-config libasound2-dev libhamlib-dev`. Start from a source checkout with the pinned JS8Core submodule initialized.
+Build on the target Ubuntu release and architecture, or use a compatible build environment. Install build tools with `sudo apt install build-essential cmake dpkg-dev file pkg-config libasound2-dev libhamlib-dev nlohmann-json3-dev`. Start from a source checkout with the pinned JS8Core submodule initialized.
 
 Set `PACKAGE_VERSION` to the Debian package version you intend to use. The project does not assign a release version during development.
 
@@ -27,7 +27,7 @@ The package installs the executable in `/usr/bin`, the configuration in `/etc/js
 
 ## Service
 
-Hardware is disabled by default. Review [hardware configuration](HARDWARE.md) before enabling the service. The unit has audio and dialout supplementary groups. It does not start automatically on package installation.
+Hardware is disabled by default. The TCP API listens on loopback port 18082 by default. Review [API access settings](API.md) before starting the service. Review [hardware configuration](HARDWARE.md) before enabling the service. The unit has audio and dialout supplementary groups. It does not start automatically on package installation.
 
 ```bash
 js8modem --config /etc/js8modem/js8modem.conf --check-config

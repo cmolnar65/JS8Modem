@@ -19,6 +19,10 @@ struct Config {
   int rig_baud = 0;
   int rig_poll_ms = 1000;
   int reconnect_ms = 5000;
+  bool api_enabled = true;
+  std::string api_bind = "127.0.0.1";
+  int api_port = 18082;
+  std::string api_token;
 };
 
 Config load_config(const std::filesystem::path& path);

@@ -19,6 +19,8 @@ add_library(js8modem_support STATIC src/config.cpp src/log.cpp)
 target_include_directories(js8modem_support PUBLIC include)
 target_compile_features(js8modem_support PUBLIC cxx_std_20)
 
+find_package(nlohmann_json 3.11 REQUIRED)
+find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
 # An optional explicit pkg-config directory selects a particular installation
@@ -68,12 +70,19 @@ add_library(js8modem_hardware STATIC src/alsa_audio.cpp src/hamlib_device.cpp sr
 target_link_libraries(js8modem_hardware PUBLIC js8modem_support js8core::js8core
   PRIVATE PkgConfig::ALSA js8modem_hamlib)
 
+add_library(js8modem_api STATIC src/api_server.cpp src/receive_events.cpp)
+target_link_libraries(js8modem_api PUBLIC js8modem_support js8core::js8core nlohmann_json::nlohmann_json
+  PRIVATE Threads::Threads)
+
 add_executable(js8modem src/main.cpp)
-target_link_libraries(js8modem PRIVATE js8modem_hardware)
+target_link_libraries(js8modem PRIVATE js8modem_hardware js8modem_api)
 
 option(JS8MODEM_BUILD_TESTS "Build focused offline JS8Modem tests" OFF)
 if(JS8MODEM_BUILD_TESTS)
   enable_testing()
+  add_executable(js8modem-api-test tests/api_test.cpp)
+  target_link_libraries(js8modem-api-test PRIVATE js8modem_api Threads::Threads)
+  add_test(NAME api-loopback COMMAND js8modem-api-test)
   add_executable(js8modem-config-test tests/config_test.cpp)
   target_link_libraries(js8modem-config-test PRIVATE js8modem_support)
   add_executable(js8modem-hamlib-test tests/hamlib_dummy_test.cpp)
@@ -95,7 +104,7 @@ endif()
 install(TARGETS js8modem RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES config/js8modem.conf DESTINATION /etc/js8modem)
 install(FILES packaging/systemd/js8modem.service DESTINATION lib/systemd/system)
-install(FILES README.md docs/INSTALL.md docs/CONFIGURATION.md docs/HARDWARE.md docs/THIRD_PARTY_NOTICES.txt LICENSE
+install(FILES README.md docs/INSTALL.md docs/CONFIGURATION.md docs/HARDWARE.md docs/API.md docs/THIRD_PARTY_NOTICES.txt LICENSE
   DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/js8modem")
 
 install(FILES "${JS8MODEM_CORE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/js8modem" RENAME JS8Core-LICENSE)

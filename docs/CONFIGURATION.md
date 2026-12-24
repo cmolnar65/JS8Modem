@@ -17,7 +17,13 @@ The format is one `key=value` per line. Blank lines and lines beginning with `#`
 | rig_baud | 0 | 0 for backend default, or serial baud rate |
 | rig_poll_ms | 1000 | 100 through 60000 |
 | reconnect_ms | 5000 | 500 through 300000 |
+| api_enabled | true | true, false |
+| api_bind | 127.0.0.1 | Numeric IPv4 address |
+| api_port | 18082 | 1 through 65535 |
+| api_token | empty | Empty or at least 16 characters |
 
 Omitted keys use the defaults. Enabling audio requires both PCM names. Enabling rig control requires a port. Transmission requires audio and rig control.
 
 Logs go to standard error in UTC. Under systemd use `journalctl -u js8modem`. See [hardware integration](HARDWARE.md) for device selection and the ko4yaw rigctld example.
+
+Non-loopback binding requires a token. See the [API reference](API.md) for authentication and secure access.
