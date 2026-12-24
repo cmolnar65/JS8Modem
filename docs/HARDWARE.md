@@ -1,6 +1,6 @@
 # Linux hardware integration
 
-JS8Modem uses ALSA for mono signed 16-bit audio and Hamlib 4.x for CAT and PTT. Hardware is disabled in the default configuration. The TCP API exposes receive events and diagnostics. No network transmission command is available in Phase 3.
+JS8Modem uses ALSA for mono signed 16-bit audio and Hamlib 4.x for CAT and PTT. Hardware and transmission are disabled in the default configuration. The TCP API exposes receive events, radio controls and optional transmission lifecycle events.
 
 ## Audio
 
@@ -31,6 +31,11 @@ rigctld endpoint. Additional Hamlib options can be supplied with
 These settings are an example and are not enabled by default. Keep the existing service as the CAT device owner. Confirm the audio devices and any competing modem applications before enabling hardware.
 
 The rig adapter polls frequency, mode and PTT, retries disconnected control links, and never replays a queued key-up after reconnect. It attempts to release application-owned PTT on shutdown or failure. If PTT release cannot be confirmed, check the radio locally.
+
+Transmission remains disabled until `tx_enabled=true` and explicit audio, rig,
+callsign and grid settings are present. `TX.START` reflects JS8Core audio
+modulation beginning and `TX.END` reflects modem completion. Neither event
+confirms receipt by another station.
 
 ## Offline verification
 

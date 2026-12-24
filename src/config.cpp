@@ -3,6 +3,7 @@
 #include <arpa/inet.h>
 #include <charconv>
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <stdexcept>
 #include <string_view>
@@ -99,6 +100,31 @@ Config load_config(const std::filesystem::path& path) {
     else if (key == "api_max_line_bytes") config.api_max_line_bytes = integer(256, 1048576);
     else if (key == "api_max_output_bytes") config.api_max_output_bytes = integer(1024, 16777216);
     else if (key == "api_pending_frames") config.api_pending_frames = integer(1, 65536);
+    else if (key == "tx_enabled") config.tx_enabled = boolean();
+    else if (key == "tx_queue_limit") config.tx_queue_limit = integer(1, 256);
+    else if (key == "station_callsign") config.station_callsign = value;
+    else if (key == "station_grid") config.station_grid = value;
+    else if (key == "tx_audio_frequency_hz") {
+      try { std::size_t used = 0; config.tx_audio_frequency_hz = std::stod(std::string(value), &used);
+        if (used != value.size() || !std::isfinite(config.tx_audio_frequency_hz) || config.tx_audio_frequency_hz < 100.0 || config.tx_audio_frequency_hz > 4000.0) fail("tx_audio_frequency_hz must be 100 through 4000 Hz");
+      } catch (const std::exception&) { fail("Invalid tx_audio_frequency_hz"); }
+    } else if (key == "tx_delay_s") {
+      try { std::size_t used = 0; config.tx_delay_s = std::stod(std::string(value), &used);
+        if (used != value.size() || !std::isfinite(config.tx_delay_s) || config.tx_delay_s < 0.0 || config.tx_delay_s > 30.0) fail("tx_delay_s must be 0 through 30 seconds");
+      } catch (const std::exception&) { fail("Invalid tx_delay_s"); }
+    } else if (key == "mode_speeds") {
+      if (value.empty()) fail("mode_speeds must contain A, B or E");
+      std::unordered_set<std::string> speeds;
+      std::size_t start = 0;
+      while (start <= value.size()) {
+        const auto end = value.find(',', start);
+        const auto speed = trim(value.substr(start, end == value.npos ? value.size() - start : end - start));
+        if ((speed != "A" && speed != "B" && speed != "E") || !speeds.emplace(speed).second) fail("mode_speeds must be a comma-separated list of unique A, B and E values");
+        if (end == value.npos) break;
+        start = end + 1;
+      }
+      config.mode_speeds = value;
+    }
     else if (key == "assembly_frequency_tolerance_hz") config.assembly_frequency_tolerance_hz = integer(0, 50);
     else if (key == "assembly_timeout_grace_ms") config.assembly_timeout_grace_ms = integer(0, 60000);
     else if (key == "assembly_max_buffers") config.assembly_max_buffers = integer(1, 4096);
@@ -123,6 +149,27 @@ Config load_config(const std::filesystem::path& path) {
     throw std::runtime_error("Non-loopback API binding requires an api_token of at least 16 characters");
   if (!config.api_token.empty() && config.api_token.size() < 16)
     throw std::runtime_error("api_token must be empty or at least 16 characters");
+  if (config.tx_enabled) {
+    if (!config.api_enabled) throw std::runtime_error("tx_enabled requires api_enabled");
+    if (!config.audio_enabled || !config.rig_enabled) throw std::runtime_error("tx_enabled requires configured audio and rig hardware");
+    if (config.station_callsign.empty() || config.station_grid.empty()) throw std::runtime_error("tx_enabled requires station_callsign and station_grid");
+    if (config.station_callsign.size() > 10 || config.station_grid.size() < 4 || config.station_grid.size() > 6)
+      throw std::runtime_error("Invalid station identity for transmission");
+    bool has_letter = false, has_digit = false;
+    for (const char ch : config.station_callsign) {
+      if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) has_letter = true;
+      else if (ch >= '0' && ch <= '9') has_digit = true;
+      else if (ch != '/') throw std::runtime_error("Invalid station_callsign");
+    }
+    if (!has_letter || !has_digit) throw std::runtime_error("Invalid station_callsign");
+    const auto& grid = config.station_grid;
+    auto upper = [](char ch) { return ch >= 'A' && ch <= 'R'; };
+    if (!upper(grid[0]) || !upper(grid[1]) || grid[2] < '0' || grid[2] > '9' ||
+        grid[3] < '0' || grid[3] > '9' || (grid.size() == 6 &&
+        !((grid[4] >= 'A' && grid[4] <= 'X' || grid[4] >= 'a' && grid[4] <= 'x') &&
+          (grid[5] >= 'A' && grid[5] <= 'X' || grid[5] >= 'a' && grid[5] <= 'x'))))
+      throw std::runtime_error("Invalid station_grid; expected a 4- or 6-character Maidenhead locator");
+  }
   return config;
 }
 }  // namespace js8modem

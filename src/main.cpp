@@ -74,10 +74,14 @@ int main(int argc, char** argv) {
     js8core::EngineConfig engine_config;
     engine_config.sample_rate_hz = config.sample_rate_hz;
     engine_config.tx_output_rate_hz = config.sample_rate_hz;
+    engine_config.submodes = 0;
+    if (config.mode_speeds.find('A') != std::string::npos) engine_config.submodes |= 1;
+    if (config.mode_speeds.find('B') != std::string::npos) engine_config.submodes |= 2;
+    if (config.mode_speeds.find('E') != std::string::npos) engine_config.submodes |= 4;
     auto capture_ready = std::make_shared<std::atomic<bool>>(false);
     std::unique_ptr<js8core::AudioInput> input;
     std::unique_ptr<js8core::AudioOutput> output;
-    std::unique_ptr<js8core::RigControl> rig;
+    std::unique_ptr<js8modem::RigControlAdapter> rig;
     if (config.audio_enabled) {
       input = js8modem::make_alsa_input(config, logger, capture_ready);
       if (config.rig_enabled) output = js8modem::make_alsa_output(config, logger);
@@ -89,7 +93,6 @@ int main(int argc, char** argv) {
     std::unique_ptr<js8modem::ApiServer> api;
     if (config.api_enabled) {
       api = std::make_unique<js8modem::ApiServer>(config, logger);
-      api->start();
     }
     std::atomic<bool> failed{false};
     js8core::EngineCallbacks callbacks;
@@ -115,15 +118,19 @@ int main(int argc, char** argv) {
       logger.write(js8modem::LogLevel::Error, "Could not start JS8Core");
       return 1;
     }
-    if (api) api->set_engine_running(true);
+    if (api) {
+      api->set_runtime(engine.get(), rig.get());
+      api->start();
+      api->set_engine_running(true);
+    }
     logger.write(js8modem::LogLevel::Info, "JS8Modem started");
     while (!stopping && !failed.load() && (!api || api->running())) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    engine->stop();
     if (api) {
       if (!api->running()) failed.store(true);
       api->set_engine_running(false);
       api->stop();
     }
+    engine->stop();
     logger.write(js8modem::LogLevel::Info, "JS8Modem stopped");
     return failed.load() ? 1 : 0;
   } catch (const std::exception& error) {

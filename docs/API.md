@@ -35,7 +35,18 @@ The `id` may be a string, integer or null. Events have a null ID.
 | AUTH | `{"token":"..."}` | Authentication result |
 | PING | `{}` | Pong |
 | MODEM.GET_CAPABILITIES | `{}` | Supported versions, requests, events and feature availability |
-| MODEM.GET_STATUS | `{}` | Engine and API state, hardware configuration flags, uptime, client and frame counters |
+| MODEM.GET_STATUS | `{}` | Engine and API state, hardware flags, uptime, queue and frame counters |
+| TX.SEND | See below | Queue a message using a correlation `request_id` |
+| TX.CANCEL | `{"request_id":"..."}` | Cancel a queued or active request |
+| RIG.GET_STATUS | `{}` | Latest online state, frequencies, mode and PTT state |
+| RIG.GET_FREQ | `{}` | Latest receive frequency |
+| RIG.SET_FREQ | `{"frequency_hz":7078000}` | Queue a rig frequency change |
+| MODE.GET_SPEED | `{}` | Current enabled JS8 speeds |
+| MODE.SET_SPEED | `{"speeds":["A","B"]}` | Set speeds for this process |
+| MODEM.GET_OFFSET | `{}` | Current TX audio offset |
+| MODEM.SET_OFFSET | `{"audio_frequency_hz":1500}` | Set offset for this process |
+| STATION.GET_CALLSIGN | `{}` | Configured station callsign |
+| STATION.GET_GRID | `{}` | Configured station grid |
 | SUBSCRIBE | `{"events":["RX.FRAME"]}` | Current subscriptions |
 | UNSUBSCRIBE | `{"events":["RX.FRAME"]}` | Current subscriptions |
 
@@ -118,5 +129,24 @@ requires consecutive slots and a matching checksum for verified completion.
 It does not reconstruct missing text. Frequency collisions or delayed decodes
 can cause a valid message to be rejected.
 
-Transmission and radio control are not exposed in this API stage. Clients
-should use capability discovery before relying on additional operations.
+## Transmission and controls
+
+TX is disabled by default. Enable it in configuration only after audio and rig
+settings and station identity have been supplied. `TX.SEND` requires a unique
+`request_id` and non-empty `text`; optional fields are `selected_call`, `mode`
+(`A`, `B` or `E`), `audio_frequency_hz`, `tx_delay_s`, `force_identify` and
+`force_data`. Requests enter a bounded FIFO queue. A response with
+`accepted=true` means only that the modem queued the request.
+
+Subscribe to `TX.QUEUED`, `TX.START`, `TX.FRAME`, `TX.END`, `TX.CANCEL` and
+`TX.ERROR`. Each event includes the `request_id`. `TX.START` is emitted after
+JS8Core reports audio modulation active. `TX.FRAME` contains packed frame data
+and flags, indexed from zero. `TX.END` reports modem completion. Its
+`remote_delivery` value is `unknown`; modem completion is not a remote
+acknowledgement. Active cancellation stops the core transmission. Queued
+cancellation removes the request before start.
+
+`RIG.SET_FREQ` acknowledges acceptance by the rig worker, not confirmation
+that hardware has settled. Query rig status to read the latest reported state.
+Mode and offset changes apply to the current process and are restored from
+configuration after restart. Capability discovery reports whether TX is enabled.

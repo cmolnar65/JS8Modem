@@ -27,6 +27,13 @@ The format is one `key=value` per line. Blank lines and lines beginning with `#`
 | api_max_line_bytes | 65536 | 256 through 1048576 |
 | api_max_output_bytes | 262144 | 1024 through 16777216 per client |
 | api_pending_frames | 1024 | 1 through 65536 |
+| station_callsign | empty | JS8 station callsign; required for TX |
+| station_grid | empty | Maidenhead grid; required for TX |
+| mode_speeds | A,B,E | Comma-separated unique A, B and E |
+| tx_audio_frequency_hz | 1500 | 100 through 4000 Hz |
+| tx_delay_s | 0 | 0 through 30 seconds |
+| tx_enabled | false | true, false; enabling requires audio, rig and station identity |
+| tx_queue_limit | 16 | 1 through 256 waiting requests |
 | assembly_frequency_tolerance_hz | 5 | 0 through 50 |
 | assembly_timeout_grace_ms | 5000 | 0 through 60000 |
 | assembly_max_buffers | 128 | 1 through 4096 |
@@ -46,6 +53,11 @@ option on a direct connection. Use `rig_port` and `rig_baud` for the
 `rig_pathname` and `serial_speed` tokens. For a rigctld connection, set
 the address and port in `rig_port`. Serial and PTT settings owned by the
 rigctld service remain configured in that service.
+
+`mode_speeds` selects startup modes. API mode and offset controls apply only
+until restart. `tx_enabled` defaults to false and requires explicit audio input
+and output, rig endpoint, callsign and grid. `tx_queue_limit` bounds waiting
+transmission requests.
 
 Assembly tolerance controls how close audio offsets must be to associate
 frames. Wider tolerances increase the chance of ambiguous signals. Timeout

@@ -30,6 +30,13 @@ struct Config {
   int api_max_line_bytes = 65536;
   int api_max_output_bytes = 262144;
   int api_pending_frames = 1024;
+  bool tx_enabled = false;
+  int tx_queue_limit = 16;
+  std::string station_callsign;
+  std::string station_grid;
+  double tx_audio_frequency_hz = 1500.0;
+  double tx_delay_s = 0.0;
+  std::string mode_speeds = "A,B,E";
   int assembly_frequency_tolerance_hz = 5;
   int assembly_timeout_grace_ms = 5000;
   int assembly_max_buffers = 128;

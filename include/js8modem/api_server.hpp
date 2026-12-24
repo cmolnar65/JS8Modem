@@ -2,6 +2,7 @@
 
 #include "js8modem/config.hpp"
 #include "js8modem/log.hpp"
+#include "js8modem/hardware.hpp"
 #include <js8core/engine.hpp>
 #include <memory>
 
@@ -16,6 +17,7 @@ class ApiServer {
   void start();
   void stop();
   void set_engine_running(bool running);
+  void set_runtime(js8core::Js8Engine* engine, RigControlAdapter* rig);
   void publish(const js8core::events::Decoded& frame) noexcept;
   void publish(const js8core::events::Js880Decoded& frame) noexcept;
   bool running() const;

@@ -10,7 +10,7 @@
 
 namespace js8modem {
 namespace {
-class RigControl final : public js8core::RigControl {
+class RigControl final : public RigControlAdapter {
  public:
   RigControl(std::unique_ptr<RigDevice> device, int poll, int retry, Logger& logger,
              std::shared_ptr<std::atomic<bool>> ready)
@@ -61,6 +61,35 @@ class RigControl final : public js8core::RigControl {
   void request_status(unsigned) override {
     { std::lock_guard lock(mutex_); status_requested_ = true; }
     wake_.notify_one();
+  }
+
+  js8core::RigState snapshot() const override {
+    std::lock_guard lock(mutex_);
+    return published_;
+  }
+
+  bool set_frequency(js8core::FrequencyHz frequency) override {
+    js8core::RigState desired;
+    {
+      std::lock_guard lock(mutex_);
+      if (stopping_ || !online_ || frequency == 0) return false;
+      desired = published_;
+    }
+    desired.rx_frequency = frequency;
+    apply(desired, 0);
+    return true;
+  }
+
+  bool set_mode(js8core::Mode mode) override {
+    js8core::RigState desired;
+    {
+      std::lock_guard lock(mutex_);
+      if (stopping_ || !online_ || mode == js8core::Mode::Unk) return false;
+      desired = published_;
+    }
+    desired.mode = mode;
+    apply(desired, 0);
+    return true;
   }
 
  private:
@@ -179,7 +208,7 @@ class RigControl final : public js8core::RigControl {
   Logger& logger_;
   std::shared_ptr<std::atomic<bool>> ready_;
   js8core::RigStateHandler state_handler_;
-  std::mutex mutex_;
+  mutable std::mutex mutex_;
   std::condition_variable wake_;
   std::thread worker_;
   struct Command {
@@ -194,7 +223,7 @@ class RigControl final : public js8core::RigControl {
 };
 }  // namespace
 
-std::unique_ptr<js8core::RigControl> make_rig_control(
+std::unique_ptr<RigControlAdapter> make_rig_control(
     std::unique_ptr<RigDevice> device, int poll_ms, int reconnect_ms, Logger& logger,
     std::shared_ptr<std::atomic<bool>> ready) {
   return std::make_unique<RigControl>(std::move(device), poll_ms, reconnect_ms, logger, std::move(ready));

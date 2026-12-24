@@ -23,7 +23,14 @@ class RigDevice {
   virtual void set_ptt(bool on) = 0;
 };
 
-std::unique_ptr<js8core::RigControl> make_rig_control(
+class RigControlAdapter : public js8core::RigControl {
+ public:
+  virtual js8core::RigState snapshot() const = 0;
+  virtual bool set_frequency(js8core::FrequencyHz frequency) = 0;
+  virtual bool set_mode(js8core::Mode mode) = 0;
+};
+
+std::unique_ptr<RigControlAdapter> make_rig_control(
     std::unique_ptr<RigDevice> device, int poll_ms, int reconnect_ms, Logger& logger,
     std::shared_ptr<std::atomic<bool>> capture_ready = {});
 std::unique_ptr<RigDevice> make_hamlib_device(const Config& config);

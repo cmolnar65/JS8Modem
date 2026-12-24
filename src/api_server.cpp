@@ -1,6 +1,8 @@
 #include "js8modem/api_server.hpp"
 #include "js8modem/receive_events.hpp"
 #include "js8modem/directed_assembler.hpp"
+#include <js8core/protocol/submode.hpp>
+#include <js8core/protocol/varicode.hpp>
 
 #include <arpa/inet.h>
 #include <sys/eventfd.h>
@@ -12,6 +14,8 @@
 #include <chrono>
 #include <cstring>
 #include <deque>
+#include <condition_variable>
+#include <cmath>
 #include <mutex>
 #include <set>
 #include <stdexcept>
@@ -22,7 +26,36 @@
 namespace js8modem {
 namespace {
 using json = nlohmann::json;
-const std::set<std::string> topics = {"RX.FRAME", "RX.ACTIVITY", "RX.SPOT", "RX.DIRECTED", "RX.INCOMPLETE", "RX.BUFFER"};
+const std::set<std::string> topics = {"RX.FRAME", "RX.ACTIVITY", "RX.SPOT", "RX.DIRECTED", "RX.INCOMPLETE", "RX.BUFFER",
+  "TX.QUEUED", "TX.START", "TX.FRAME", "TX.END", "TX.CANCEL", "TX.ERROR"};
+
+int mode_bit(const std::string& mode) {
+  if (mode == "A") return 1;
+  if (mode == "B") return 2;
+  if (mode == "E") return 4;
+  return 0;
+}
+
+std::vector<std::string> mode_names(int mask) {
+  std::vector<std::string> names;
+  if (mask & 1) names.emplace_back("A");
+  if (mask & 2) names.emplace_back("B");
+  if (mask & 4) names.emplace_back("E");
+  return names;
+}
+
+int core_mode_mask(int mask) { return (mask & 1) | ((mask & 2) << 0) | ((mask & 4) >> 2 << 2); }
+
+const char* rig_mode_name(js8core::Mode mode) {
+  switch (mode) {
+    case js8core::Mode::CW: return "CW"; case js8core::Mode::CW_R: return "CW_R";
+    case js8core::Mode::USB: return "USB"; case js8core::Mode::LSB: return "LSB";
+    case js8core::Mode::FSK: return "FSK"; case js8core::Mode::FSK_R: return "FSK_R";
+    case js8core::Mode::DIG_U: return "DIG_U"; case js8core::Mode::DIG_L: return "DIG_L";
+    case js8core::Mode::AM: return "AM"; case js8core::Mode::FM: return "FM";
+    case js8core::Mode::DIG_FM: return "DIG_FM"; default: return "unknown";
+  }
+}
 
 void close_fd(int& fd) {
   if (fd >= 0) { ::close(fd); fd = -1; }
@@ -53,16 +86,125 @@ struct ApiServer::Impl {
   Logger& logger;
   int listener = -1, wake = -1, port = 0;
   std::thread worker;
+  std::thread tx_worker;
   std::atomic<bool> active{false}, engine_running{false};
+  std::atomic<int> speed_mask{7};
   std::atomic<std::uint64_t> frames{0}, dropped{0}, clients_count{0}, accepted{0};
   std::mutex queue_mutex;
   using Frame = std::variant<js8core::events::Decoded, js8core::events::Js880Decoded>;
   std::deque<std::pair<Frame, std::int64_t>> pending;
+  std::deque<std::pair<std::string, json>> pending_events;
+  std::mutex tx_mutex;
+  std::condition_variable tx_ready;
+  struct TxRequest {
+    std::string id, text, selected_call;
+    int mode = 0;
+    double frequency = 0, delay = 0;
+    bool force_identify = false, force_data = false;
+  };
+  std::deque<TxRequest> tx_queue;
+  std::set<std::string> tx_ids, cancel_ids;
+  bool tx_stopping = false;
+  js8core::Js8Engine* engine = nullptr;
+  RigControlAdapter* rig = nullptr;
   DirectedAssembler assembler;
   std::vector<Client> clients;
   std::chrono::steady_clock::time_point started;
 
   Impl(const Config& c, Logger& l) : config(c), logger(l), assembler(c) {}
+
+  void queue_event(std::string type, json payload) noexcept {
+    try {
+      std::lock_guard lock(queue_mutex);
+      if (pending_events.size() >= static_cast<std::size_t>(config.api_pending_frames)) return;
+      pending_events.emplace_back(std::move(type), std::move(payload));
+      notify();
+    } catch (...) {}
+  }
+
+  void tx_run() noexcept {
+    std::optional<TxRequest> current;
+    bool started_tx = false;
+    std::size_t frame_index = 0;
+    std::vector<std::pair<std::string, int>> built_frames;
+    std::chrono::steady_clock::time_point next_frame{};
+    int period_seconds = 0;
+    for (;;) {
+      if (!current) {
+        std::unique_lock lock(tx_mutex);
+        tx_ready.wait(lock, [this] { return tx_stopping || !tx_queue.empty(); });
+        if (tx_stopping && tx_queue.empty()) break;
+        current = std::move(tx_queue.front());
+        tx_queue.pop_front();
+        lock.unlock();
+        started_tx = false; frame_index = 0; built_frames.clear();
+        try {
+          if (!engine || !engine_running.load()) throw std::runtime_error("engine_not_running");
+          js8core::protocol::varicode::MessageInfo info;
+          built_frames = js8core::protocol::varicode::build_message_frames(
+              config.station_callsign, config.station_grid, current->selected_call,
+              current->text, current->force_identify, current->force_data, current->mode, &info);
+          if (built_frames.empty()) throw std::runtime_error("message_cannot_be_encoded");
+          const auto smode = current->mode == 0 ? js8core::protocol::SubmodeId::A :
+              current->mode == 1 ? js8core::protocol::SubmodeId::B : js8core::protocol::SubmodeId::E;
+          const auto descriptor = js8core::protocol::find(smode);
+          if (!descriptor) throw std::runtime_error("unsupported_mode");
+          period_seconds = descriptor->tx_seconds;
+          js8core::TxMessageRequest tx;
+          tx.text = current->text; tx.my_call = config.station_callsign; tx.my_grid = config.station_grid;
+          tx.selected_call = current->selected_call; tx.submode = current->mode;
+          tx.audio_frequency_hz = current->frequency; tx.tx_delay_s = current->delay;
+          tx.force_identify = current->force_identify; tx.force_data = current->force_data;
+          if (!engine->transmit_message(tx)) throw std::runtime_error("core_rejected_transmission");
+        } catch (const std::exception& e) {
+          queue_event("TX.ERROR", {{"request_id", current->id}, {"reason", e.what()}});
+          std::lock_guard lock(tx_mutex); tx_ids.erase(current->id); cancel_ids.erase(current->id);
+          current.reset();
+        }
+        continue;
+      }
+      bool cancel = false, shutdown = false;
+      {
+        std::lock_guard lock(tx_mutex);
+        cancel = cancel_ids.contains(current->id);
+        shutdown = tx_stopping;
+      }
+      if ((cancel || shutdown) && engine) {
+        engine->stop_transmit();
+        queue_event("TX.CANCEL", {{"request_id", current->id}, {"reason", shutdown ? "shutdown" : "requested"}});
+        std::lock_guard lock(tx_mutex); tx_ids.erase(current->id); cancel_ids.erase(current->id);
+        current.reset();
+        continue;
+      }
+      if (engine && engine->is_transmitting_audio()) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!started_tx) {
+          started_tx = true;
+          next_frame = now;
+          queue_event("TX.START", {{"request_id", current->id}, {"started_at", utc_now()},
+              {"frame_count", built_frames.size()}, {"remote_delivery", "unknown"}});
+        }
+        if (frame_index < built_frames.size() && now >= next_frame) {
+          const auto& frame = built_frames[frame_index];
+          queue_event("TX.FRAME", {{"request_id", current->id}, {"index", frame_index},
+              {"count", built_frames.size()}, {"packed", frame.first}, {"flags", frame.second},
+              {"mode", current->mode == 0 ? "A" : current->mode == 1 ? "B" : "E"}});
+          ++frame_index;
+          next_frame = now + std::chrono::seconds(period_seconds);
+        }
+      }
+      if (engine && !engine->is_transmitting()) {
+        if (started_tx) queue_event("TX.END", {{"request_id", current->id}, {"ended_at", utc_now()},
+            {"frames_started", frame_index}, {"frame_count", built_frames.size()},
+            {"status", "modem_complete"}, {"remote_delivery", "unknown"}});
+        else queue_event("TX.ERROR", {{"request_id", current->id}, {"reason", "transmission_ended_before_audio_start"}});
+        std::lock_guard lock(tx_mutex); tx_ids.erase(current->id); cancel_ids.erase(current->id);
+        current.reset();
+        continue;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+  }
 
   void notify() noexcept {
     const std::uint64_t one = 1;
@@ -116,8 +258,12 @@ struct ApiServer::Impl {
       } else if (type == "MODEM.GET_CAPABILITIES") {
         enqueue(c, envelope("RESPONSE", id, {
           {"api_versions", {1}}, {"events", topics},
-          {"requests", {"AUTH", "PING", "SUBSCRIBE", "UNSUBSCRIBE", "MODEM.GET_CAPABILITIES", "MODEM.GET_STATUS"}},
-          {"directed_assembly", true}, {"transmission", false}
+          {"requests", {"AUTH", "PING", "SUBSCRIBE", "UNSUBSCRIBE", "MODEM.GET_CAPABILITIES", "MODEM.GET_STATUS",
+            "TX.SEND", "TX.CANCEL", "RIG.GET_STATUS", "RIG.GET_FREQ", "RIG.SET_FREQ",
+            "MODE.GET_SPEED", "MODE.SET_SPEED", "MODEM.GET_OFFSET", "MODEM.SET_OFFSET",
+            "STATION.GET_CALLSIGN", "STATION.GET_GRID"}},
+          {"directed_assembly", true}, {"transmission", config.tx_enabled},
+          {"mode_speeds", mode_names(speed_mask.load())}
         }));
       } else if (type == "MODEM.GET_STATUS") {
         const auto uptime = std::chrono::duration_cast<std::chrono::seconds>(
@@ -128,7 +274,82 @@ struct ApiServer::Impl {
           {"uptime_seconds", uptime}, {"clients", clients_count.load()},
           {"connections_accepted", accepted.load()}, {"decoded_frames", frames.load()},
           {"dropped_frames", dropped.load()}
+          ,{"tx_enabled", config.tx_enabled}, {"tx_queued", [this] { std::lock_guard lock(tx_mutex); return tx_queue.size(); }()},
+          {"mode_speeds", mode_names(speed_mask.load())}, {"tx_audio_frequency_hz", config.tx_audio_frequency_hz}
         }));
+      } else if (type == "RIG.GET_STATUS" || type == "RIG.GET_FREQ") {
+        const auto state = rig ? rig->snapshot() : js8core::RigState{};
+        if (type == "RIG.GET_FREQ") enqueue(c, envelope("RESPONSE", id,
+            {{"online", state.online}, {"frequency_hz", state.online ? json(state.rx_frequency) : json(nullptr)}}));
+        else enqueue(c, envelope("RESPONSE", id, {{"online", state.online},
+          {"rx_frequency_hz", state.online ? json(state.rx_frequency) : json(nullptr)},
+          {"tx_frequency_hz", state.online ? json(state.tx_frequency) : json(nullptr)},
+          {"mode", rig_mode_name(state.mode)}, {"ptt", state.ptt}}));
+      } else if (type == "RIG.SET_FREQ") {
+        if (!payload.contains("frequency_hz") || !payload["frequency_hz"].is_number_unsigned() && !payload["frequency_hz"].is_number_integer()) { error("invalid_request", "frequency_hz must be a positive integer"); return; }
+        const auto frequency = payload["frequency_hz"].get<std::uint64_t>();
+        if (frequency == 0 || !rig || !rig->set_frequency(frequency)) { error("rig_unavailable", "Rig is offline or frequency is invalid"); return; }
+        enqueue(c, envelope("RESPONSE", id, {{"accepted", true}, {"frequency_hz", frequency}}));
+      } else if (type == "MODE.GET_SPEED") {
+        enqueue(c, envelope("RESPONSE", id, {{"speeds", mode_names(speed_mask.load())}}));
+      } else if (type == "MODE.SET_SPEED") {
+        if (!payload.contains("speeds") || !payload["speeds"].is_array()) { error("invalid_request", "speeds must be an array"); return; }
+        int mask = 0;
+        for (const auto& speed : payload["speeds"]) {
+          if (!speed.is_string()) { error("invalid_request", "speed names must be strings"); return; }
+          mask |= mode_bit(speed.get<std::string>());
+        }
+        if (!mask) { error("invalid_request", "speeds must contain A, B or E"); return; }
+        speed_mask.store(mask); if (engine) engine->set_submodes(core_mode_mask(mask));
+        enqueue(c, envelope("RESPONSE", id, {{"speeds", mode_names(mask)}}));
+      } else if (type == "MODEM.GET_OFFSET") {
+        enqueue(c, envelope("RESPONSE", id, {{"audio_frequency_hz", config.tx_audio_frequency_hz}}));
+      } else if (type == "MODEM.SET_OFFSET") {
+        if (!payload.contains("audio_frequency_hz") || !payload["audio_frequency_hz"].is_number()) { error("invalid_request", "audio_frequency_hz must be numeric"); return; }
+        const auto value = payload["audio_frequency_hz"].get<double>();
+        if (!std::isfinite(value) || value < 100.0 || value > 4000.0) { error("invalid_request", "audio_frequency_hz must be 100 through 4000 Hz"); return; }
+        config.tx_audio_frequency_hz = value;
+        enqueue(c, envelope("RESPONSE", id, {{"audio_frequency_hz", value}, {"persistent", false}}));
+      } else if (type == "STATION.GET_CALLSIGN") {
+        enqueue(c, envelope("RESPONSE", id, {{"callsign", config.station_callsign}}));
+      } else if (type == "STATION.GET_GRID") {
+        enqueue(c, envelope("RESPONSE", id, {{"grid", config.station_grid}}));
+      } else if (type == "TX.SEND") {
+        if (!config.tx_enabled) { error("transmission_disabled", "TX is disabled in configuration"); return; }
+        if (!payload.contains("request_id") || !payload["request_id"].is_string() || payload["request_id"].get<std::string>().empty() || payload["request_id"].get<std::string>().size() > 128 || !payload.contains("text") || !payload["text"].is_string() || payload["text"].get<std::string>().empty() || payload["text"].get<std::string>().size() > static_cast<std::size_t>(config.assembly_max_text_bytes)) { error("invalid_request", "request_id and non-empty text within assembly_max_text_bytes are required"); return; }
+        TxRequest tx; tx.id = payload["request_id"].get<std::string>(); tx.text = payload["text"].get<std::string>();
+        const auto mode = payload.value("mode", std::string("A")); tx.mode = mode == "A" ? 0 : mode == "B" ? 1 : mode == "E" ? 2 : -1;
+        if (tx.mode < 0 || !(speed_mask.load() & (1 << tx.mode))) { error("unsupported_mode", "Requested mode is not enabled"); return; }
+        tx.selected_call = payload.value("selected_call", std::string());
+        tx.frequency = payload.value("audio_frequency_hz", config.tx_audio_frequency_hz);
+        tx.delay = payload.value("tx_delay_s", config.tx_delay_s);
+        tx.force_identify = payload.value("force_identify", false); tx.force_data = payload.value("force_data", false);
+        if (!std::isfinite(tx.frequency) || tx.frequency < 100.0 || tx.frequency > 4000.0 || !std::isfinite(tx.delay) || tx.delay < 0 || tx.delay > 30) { error("invalid_request", "TX frequency or delay is outside its allowed range"); return; }
+        {
+          std::lock_guard lock(tx_mutex);
+          if (tx_ids.contains(tx.id)) { error("duplicate_request_id", "request_id is already queued or active"); return; }
+          if (tx_queue.size() >= static_cast<std::size_t>(config.tx_queue_limit)) { error("tx_queue_full", "Transmission queue is full"); return; }
+          tx_ids.insert(tx.id); tx_queue.push_back(tx);
+        }
+        std::size_t position = 0;
+        { std::lock_guard lock(tx_mutex); position = tx_queue.size(); }
+        queue_event("TX.QUEUED", {{"request_id", tx.id}, {"position", position}}); tx_ready.notify_one();
+        enqueue(c, envelope("RESPONSE", id, {{"accepted", true}, {"request_id", tx.id}, {"status", "queued"}}));
+      } else if (type == "TX.CANCEL") {
+        if (!payload.contains("request_id") || !payload["request_id"].is_string()) { error("invalid_request", "request_id is required"); return; }
+        const auto request_id = payload["request_id"].get<std::string>();
+        bool found = false, was_queued = false;
+        {
+          std::lock_guard lock(tx_mutex);
+          for (auto it = tx_queue.begin(); it != tx_queue.end(); ++it) if (it->id == request_id) {
+            tx_queue.erase(it); tx_ids.erase(request_id); found = true; was_queued = true; break;
+          }
+          if (!found && tx_ids.contains(request_id)) { cancel_ids.insert(request_id); found = true; }
+        }
+        if (!found) { error("unknown_request_id", "No queued or active transmission has this request_id"); return; }
+        if (was_queued) queue_event("TX.CANCEL", {{"request_id", request_id}, {"reason", "requested_before_start"}});
+        tx_ready.notify_one();
+        enqueue(c, envelope("RESPONSE", id, {{"accepted", true}, {"request_id", request_id}}));
       } else if (type == "SUBSCRIBE" || type == "UNSUBSCRIBE") {
         if (!payload.contains("events") || !payload["events"].is_array()) {
           error("invalid_request", "events must be an array"); return;
@@ -186,9 +407,15 @@ struct ApiServer::Impl {
 
   void distribute() {
     decltype(pending) batch;
+    decltype(pending_events) events;
     {
       std::lock_guard lock(queue_mutex);
       batch.swap(pending);
+      events.swap(pending_events);
+    }
+    for (const auto& [type, payload] : events) {
+      const auto message = envelope(type, nullptr, payload);
+      for (auto& c : clients) if (c.authenticated && c.subscriptions.contains(type)) enqueue(c, message);
     }
     for (const auto& [frame, observed] : batch) {
       std::visit([&](const auto& f) {
@@ -294,13 +521,24 @@ void ApiServer::start() {
   if (s.wake < 0) { close_fd(s.listener); throw std::runtime_error("Cannot create API wake descriptor"); }
   s.started = std::chrono::steady_clock::now();
   s.active.store(true);
-  try { s.worker = std::thread([&s] { s.run(); }); }
+  try {
+    s.worker = std::thread([&s] { s.run(); });
+    if (s.config.tx_enabled) s.tx_worker = std::thread([&s] { s.tx_run(); });
+  }
   catch (...) { s.active.store(false); close_fd(s.wake); close_fd(s.listener); throw; }
   s.logger.write(LogLevel::Info, "TCP API listening on " + s.config.api_bind + ":" + std::to_string(s.port));
 }
 
 void ApiServer::stop() {
   auto& s = *impl_;
+  {
+    std::lock_guard lock(s.tx_mutex);
+    s.tx_stopping = true;
+    s.tx_queue.clear();
+    s.cancel_ids.insert(s.tx_ids.begin(), s.tx_ids.end());
+  }
+  s.tx_ready.notify_all();
+  if (s.tx_worker.joinable()) s.tx_worker.join();
   s.active.store(false);
   s.notify();
   if (s.worker.joinable()) s.worker.join();
@@ -309,6 +547,22 @@ void ApiServer::stop() {
 }
 
 void ApiServer::set_engine_running(bool running) { impl_->engine_running.store(running); }
+void ApiServer::set_runtime(js8core::Js8Engine* engine, RigControlAdapter* rig) {
+  impl_->engine = engine;
+  impl_->rig = rig;
+  int mask = 0;
+  std::size_t start = 0;
+  while (start <= impl_->config.mode_speeds.size()) {
+    const auto end = impl_->config.mode_speeds.find(',', start);
+    const auto token = impl_->config.mode_speeds.substr(start, end == std::string::npos ? std::string::npos : end - start);
+    mask |= mode_bit(token);
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  if (mask == 0) mask = 7;
+  impl_->speed_mask.store(mask);
+  if (engine) engine->set_submodes(core_mode_mask(mask));
+}
 bool ApiServer::running() const { return impl_->active.load(); }
 int ApiServer::bound_port() const { return impl_->port; }
 
