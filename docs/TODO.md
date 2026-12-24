@@ -34,6 +34,11 @@ relevant changes.
 
 ## Outstanding verification
 
+- [ ] Verify JS8Net-style waterfall colors and adaptive noise-floor scaling on
+  KO4YAW, including quiet conditions and strong signals. Confirm the spectrum
+  remains readable across input levels. The browser monitor was installed and
+  reported running on KO4YAW; this palette update remains unverified.
+
 - [ ] Build the browser monitor on a provisioned host and add/run focused
   regression checks when authorized: configuration and CIDR validation,
   default-disabled and loopback behavior, permitted and denied client networks,
