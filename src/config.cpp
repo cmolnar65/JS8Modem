@@ -153,7 +153,7 @@ Config load_config(const std::filesystem::path& path) {
     if (!config.api_enabled) throw std::runtime_error("tx_enabled requires api_enabled");
     if (!config.audio_enabled || !config.rig_enabled) throw std::runtime_error("tx_enabled requires configured audio and rig hardware");
     if (config.station_callsign.empty() || config.station_grid.empty()) throw std::runtime_error("tx_enabled requires station_callsign and station_grid");
-    if (config.station_callsign.size() > 10 || config.station_grid.size() < 4 || config.station_grid.size() > 6)
+    if (config.station_callsign.size() > 10 || (config.station_grid.size() != 4 && config.station_grid.size() != 6 && config.station_grid.size() != 8 && config.station_grid.size() != 10))
       throw std::runtime_error("Invalid station identity for transmission");
     bool has_letter = false, has_digit = false;
     for (const char ch : config.station_callsign) {
@@ -163,12 +163,12 @@ Config load_config(const std::filesystem::path& path) {
     }
     if (!has_letter || !has_digit) throw std::runtime_error("Invalid station_callsign");
     const auto& grid = config.station_grid;
-    auto upper = [](char ch) { return ch >= 'A' && ch <= 'R'; };
-    if (!upper(grid[0]) || !upper(grid[1]) || grid[2] < '0' || grid[2] > '9' ||
-        grid[3] < '0' || grid[3] > '9' || (grid.size() == 6 &&
-        !((grid[4] >= 'A' && grid[4] <= 'X' || grid[4] >= 'a' && grid[4] <= 'x') &&
-          (grid[5] >= 'A' && grid[5] <= 'X' || grid[5] >= 'a' && grid[5] <= 'x'))))
-      throw std::runtime_error("Invalid station_grid; expected a 4- or 6-character Maidenhead locator");
+    auto letter = [](char ch, char last) { return (ch >= 'A' && ch <= last) || (ch >= 'a' && ch <= static_cast<char>(last + ('a' - 'A'))); };
+    bool valid_grid = letter(grid[0], 'R') && letter(grid[1], 'R') && grid[2] >= '0' && grid[2] <= '9' && grid[3] >= '0' && grid[3] <= '9';
+    if (grid.size() >= 6) valid_grid = valid_grid && letter(grid[4], 'X') && letter(grid[5], 'X');
+    if (grid.size() >= 8) valid_grid = valid_grid && grid[6] >= '0' && grid[6] <= '9' && grid[7] >= '0' && grid[7] <= '9';
+    if (grid.size() >= 10) valid_grid = valid_grid && letter(grid[8], 'X') && letter(grid[9], 'X');
+    if (!valid_grid) throw std::runtime_error("Invalid station_grid; expected a 4-, 6-, 8- or 10-character Maidenhead locator");
   }
   return config;
 }

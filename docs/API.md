@@ -138,6 +138,9 @@ settings and station identity have been supplied. `TX.SEND` requires a unique
 `force_data`. Requests enter a bounded FIFO queue. A response with
 `accepted=true` means only that the modem queued the request.
 
+Station locators longer than six characters are reduced to six characters
+when JS8Core creates a compound identity frame.
+
 Subscribe to `TX.QUEUED`, `TX.START`, `TX.FRAME`, `TX.END`, `TX.CANCEL` and
 `TX.ERROR`. Each event includes the `request_id`. `TX.START` is emitted after
 JS8Core reports audio modulation active. `TX.FRAME` contains packed frame data

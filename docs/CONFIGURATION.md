@@ -28,7 +28,7 @@ The format is one `key=value` per line. Blank lines and lines beginning with `#`
 | api_max_output_bytes | 262144 | 1024 through 16777216 per client |
 | api_pending_frames | 1024 | 1 through 65536 |
 | station_callsign | empty | JS8 station callsign; required for TX |
-| station_grid | empty | Maidenhead grid; required for TX |
+| station_grid | empty | 4, 6, 8 or 10-character Maidenhead locator; required for TX |
 | mode_speeds | A,B,E | Comma-separated unique A, B and E |
 | tx_audio_frequency_hz | 1500 | 100 through 4000 Hz |
 | tx_delay_s | 0 | 0 through 30 seconds |
@@ -54,7 +54,9 @@ option on a direct connection. Use `rig_port` and `rig_baud` for the
 the address and port in `rig_port`. Serial and PTT settings owned by the
 rigctld service remain configured in that service.
 
-`mode_speeds` selects startup modes. API mode and offset controls apply only
+`mode_speeds` selects startup modes. A station locator longer than six
+characters is reduced to its first six characters when JS8Core builds a
+compound identity frame. API mode and offset controls apply only
 until restart. `tx_enabled` defaults to false and requires explicit audio input
 and output, rig endpoint, callsign and grid. `tx_queue_limit` bounds waiting
 transmission requests.

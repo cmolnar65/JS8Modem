@@ -27,7 +27,7 @@ The package installs the executable in `/usr/bin`, the configuration in `/etc/js
 
 ## Service
 
-Hardware is disabled by default. The TCP API listens on loopback port 18082 by default. Review [API access settings](API.md) before starting the service. Review [hardware configuration](HARDWARE.md) before enabling the service. The unit has audio and dialout supplementary groups. It does not start automatically on package installation.
+Hardware and transmission are disabled by default. The TCP API listens on the configured address and port (the packaged configuration uses loopback port 18082). Review [API access settings](API.md) before starting the service. Review [hardware configuration](HARDWARE.md) before enabling hardware or transmission. The unit has audio and dialout supplementary groups. It does not start automatically on package installation.
 
 ```bash
 js8modem --config /etc/js8modem/js8modem.conf --check-config

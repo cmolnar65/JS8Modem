@@ -2,7 +2,7 @@
 
 JS8Modem is a standalone, headless Linux JS8 modem built in C++20 on the upstream JS8Core engine. Its intended role is to expose modem functions to external applications over a versioned TCP API.
 
-Phase 4 adds directed-message assembly, compound callsign resolution and checksum validation to the versioned TCP receive API. ALSA and Hamlib hardware adapters remain disabled by default. Transmission control remains future work.
+The modem includes structured receive events and verified directed-message assembly, plus an optional TCP transmission queue, lifecycle events, rig frequency controls and runtime JS8 speed controls. Transmission, audio and rig control remain disabled until explicitly configured. Modem completion is reported separately from remote delivery.
 
 ## Build
 

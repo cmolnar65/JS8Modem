@@ -10,6 +10,7 @@
 #include <poll.h>
 #include <unistd.h>
 #include <atomic>
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -142,7 +143,7 @@ struct ApiServer::Impl {
           if (!engine || !engine_running.load()) throw std::runtime_error("engine_not_running");
           js8core::protocol::varicode::MessageInfo info;
           built_frames = js8core::protocol::varicode::build_message_frames(
-              config.station_callsign, config.station_grid, current->selected_call,
+              config.station_callsign, config.station_grid.substr(0, std::min<std::size_t>(6, config.station_grid.size())), current->selected_call,
               current->text, current->force_identify, current->force_data, current->mode, &info);
           if (built_frames.empty()) throw std::runtime_error("message_cannot_be_encoded");
           const auto smode = current->mode == 0 ? js8core::protocol::SubmodeId::A :
@@ -151,7 +152,8 @@ struct ApiServer::Impl {
           if (!descriptor) throw std::runtime_error("unsupported_mode");
           period_seconds = descriptor->tx_seconds;
           js8core::TxMessageRequest tx;
-          tx.text = current->text; tx.my_call = config.station_callsign; tx.my_grid = config.station_grid;
+          tx.text = current->text; tx.my_call = config.station_callsign;
+          tx.my_grid = config.station_grid.substr(0, std::min<std::size_t>(6, config.station_grid.size()));
           tx.selected_call = current->selected_call; tx.submode = current->mode;
           tx.audio_frequency_hz = current->frequency; tx.tx_delay_s = current->delay;
           tx.force_identify = current->force_identify; tx.force_data = current->force_data;
