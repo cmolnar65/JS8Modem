@@ -14,6 +14,7 @@ std::vector<ReceiveEvent> receive_events(const js8core::events::Decoded& frame,
                                          const std::string& observed_at);
 std::vector<ReceiveEvent> receive_events(const js8core::events::Js880Decoded& frame,
                                          const std::string& observed_at);
+bool valid_station_callsign(const std::string& call);
 std::string utc_now();
 
 }  // namespace js8modem

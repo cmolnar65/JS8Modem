@@ -1,5 +1,6 @@
 #include "js8modem/api_server.hpp"
 #include "js8modem/receive_events.hpp"
+#include "js8modem/directed_assembler.hpp"
 
 #include <arpa/inet.h>
 #include <sys/eventfd.h>
@@ -25,7 +26,7 @@ constexpr std::size_t max_clients = 32;
 constexpr std::size_t max_line = 65536;
 constexpr std::size_t max_output = 262144;
 constexpr std::size_t max_pending = 1024;
-const std::set<std::string> topics = {"RX.FRAME", "RX.ACTIVITY", "RX.SPOT"};
+const std::set<std::string> topics = {"RX.FRAME", "RX.ACTIVITY", "RX.SPOT", "RX.DIRECTED", "RX.INCOMPLETE", "RX.BUFFER"};
 
 void close_fd(int& fd) {
   if (fd >= 0) { ::close(fd); fd = -1; }
@@ -60,7 +61,8 @@ struct ApiServer::Impl {
   std::atomic<std::uint64_t> frames{0}, dropped{0}, clients_count{0}, accepted{0};
   std::mutex queue_mutex;
   using Frame = std::variant<js8core::events::Decoded, js8core::events::Js880Decoded>;
-  std::deque<std::pair<Frame, std::string>> pending;
+  std::deque<std::pair<Frame, std::int64_t>> pending;
+  DirectedAssembler assembler;
   std::vector<Client> clients;
   std::chrono::steady_clock::time_point started;
 
@@ -68,7 +70,10 @@ struct ApiServer::Impl {
 
   void notify() noexcept {
     const std::uint64_t one = 1;
-    if (wake >= 0) (void)::write(wake, &one, sizeof(one));
+    if (wake < 0) return;
+    ssize_t result;
+    do { result = ::write(wake, &one, sizeof(one)); } while (result < 0 && errno == EINTR);
+    // A full eventfd is already readable. The poll timeout also wakes the worker.
   }
 
   void enqueue(Client& c, const json& message) {
@@ -116,7 +121,7 @@ struct ApiServer::Impl {
         enqueue(c, envelope("RESPONSE", id, {
           {"api_versions", {1}}, {"events", topics},
           {"requests", {"AUTH", "PING", "SUBSCRIBE", "UNSUBSCRIBE", "MODEM.GET_CAPABILITIES", "MODEM.GET_STATUS"}},
-          {"directed_assembly", false}, {"transmission", false}
+          {"directed_assembly", true}, {"transmission", false}
         }));
       } else if (type == "MODEM.GET_STATUS") {
         const auto uptime = std::chrono::duration_cast<std::chrono::seconds>(
@@ -175,6 +180,14 @@ struct ApiServer::Impl {
     }
   }
 
+  void broadcast(const std::vector<ReceiveEvent>& events) {
+    for (const auto& [type, payload] : events) {
+      const auto message = envelope(type, nullptr, payload);
+      for (auto& c : clients)
+        if (c.authenticated && c.subscriptions.contains(type)) enqueue(c, message);
+    }
+  }
+
   void distribute() {
     decltype(pending) batch;
     {
@@ -182,13 +195,15 @@ struct ApiServer::Impl {
       batch.swap(pending);
     }
     for (const auto& [frame, observed] : batch) {
-      const auto events = std::visit([&](const auto& f) { return receive_events(f, observed); }, frame);
-      for (const auto& [type, payload] : events) {
-        const auto message = envelope(type, nullptr, payload);
-        for (auto& c : clients)
-          if (c.authenticated && c.subscriptions.contains(type)) enqueue(c, message);
-      }
+      std::visit([&](const auto& f) {
+        auto events = receive_events(f, utc_timestamp(observed));
+        broadcast(events);
+        if constexpr (std::is_same_v<std::decay_t<decltype(f)>, js8core::events::Decoded>) {
+          broadcast(assembler.accept(f, events.front().second, observed));
+        }
+      }, frame);
     }
+    broadcast(assembler.expire(utc_milliseconds()));
   }
 
   void run() noexcept {
@@ -309,7 +324,7 @@ void publish_frame(State& s, const Frame& frame) noexcept {
   try {
     std::unique_lock lock(s.queue_mutex, std::try_to_lock);
     if (!lock.owns_lock() || s.pending.size() >= max_pending) { ++s.dropped; return; }
-    s.pending.emplace_back(frame, utc_now());
+    s.pending.emplace_back(frame, utc_milliseconds());
     lock.unlock();
     s.notify();
   } catch (...) { ++s.dropped; }

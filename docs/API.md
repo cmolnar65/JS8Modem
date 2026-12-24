@@ -59,6 +59,9 @@ is full or contended. The status response reports dropped frames.
 | RX.FRAME | One decoded frame, with original packed payload and classification |
 | RX.ACTIVITY | Metadata for a decoded frame |
 | RX.SPOT | A callsign observed in a heartbeat or standard directed header |
+| RX.BUFFER | Assembly progress for a candidate |
+| RX.DIRECTED | Complete directed message with a valid protocol checksum |
+| RX.INCOMPLETE | Rejected, incomplete or unverifiable directed candidate |
 
 `RX.FRAME` for slotted JS8 includes `packed`, `type_bits`, `classification`,
 `first`, `last`, `fast_data`, `source`, `destination`, `callsign`, `command`,
@@ -76,9 +79,41 @@ time, not a reconstructed transmission slot. The separate JS8-80/160 event
 format includes `payload_hex`, `is_final` and the mode name instead of the
 slotted packed frame fields.
 
-Frame boundaries and decoded commands do not establish a complete or verified
-message. `message_integrity` is always `not_checked` at this stage. Directed
-assembly, message checksums, `RX.DIRECTED`, `RX.INCOMPLETE` and `RX.BUFFER`
-are reserved for Phase 4 and are not advertised or emitted. Transmission and
-radio control are not exposed in this API stage. Clients should use capability
-discovery before relying on additional operations.
+## Directed assembly
+
+The modem correlates frames by submode, audio offset (within 5 Hz of the
+initial frame) and consecutive UTC slots. Slot times are inferred from
+JS8Core's HHMMSS decode-scheduling timestamp and the submode period. UTC
+midnight rollover is handled. Repeated identical decodes in the same slot
+are ignored. Conflicting frames, gaps, out-of-order frames, unresolved
+callsigns and timeouts prevent verified completion. Buffers and retained
+duplicates are bounded.
+
+`RX.BUFFER` reports the current source, destination, command, mode,
+offset, first and last inferred slot times, frame count and whether a header
+has arrived. These fields may be empty until resolved.
+
+`RX.DIRECTED` includes `source`, `destination`, `command`, `command_id`,
+`text`, `mode`, `offset_hz`, `first_slot_utc`, `last_slot_utc`,
+`frame_count` and `frames` containing the original frame records.
+The checksum suffix is removed from `text`. The `integrity` object contains
+`status="verified"`, `verified=true`, `checksum_bits` and `checksum`.
+Only commands with an applicable, successfully validated checksum produce
+this event. A checksum detects corruption and does not authenticate the sender.
+
+`RX.INCOMPLETE` includes a `reason`, `structurally_complete` and
+`integrity.verified=false`. Reasons include missing slots, conflicting
+frames, unresolved callsigns, timeout, missing checksum, checksum mismatch
+and `integrity_not_available`. A structurally complete command such as
+ACK has no message checksum and is reported with
+`structurally_complete=true` and `reason="integrity_not_available"`.
+Applications should treat these diagnostics as unverified observations.
+Frame-level decoding alone does not establish message integrity.
+
+JS8 frames have no sequence number for individual data chunks. The modem
+requires consecutive slots and a matching checksum for verified completion.
+It does not reconstruct missing text. Frequency collisions or delayed decodes
+can cause a valid message to be rejected.
+
+Transmission and radio control are not exposed in this API stage. Clients
+should use capability discovery before relying on additional operations.

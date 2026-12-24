@@ -1,4 +1,5 @@
 #include "js8modem/api_server.hpp"
+#include "js8modem/directed_assembler.hpp"
 #include "js8modem/receive_events.hpp"
 
 #include <arpa/inet.h>
@@ -131,10 +132,10 @@ int main() {
     a.raw("{\"version\":2,\"type\":\"PING\",\"id\":42}\n");
     auto error = a.read();
     require(error["id"] == 42 && error["payload"]["code"] == "unsupported_version", "version");
-    a.send_request("SUBSCRIBE", {{"events", {"RX.DIRECTED"}}});
+    a.send_request("SUBSCRIBE", {{"events", {"RX.UNKNOWN"}}});
     require(a.read()["payload"]["code"] == "unknown_event", "unknown subscription");
     a.send_request("MODEM.GET_CAPABILITIES");
-    require(a.read()["payload"]["directed_assembly"] == false, "capabilities");
+    require(a.read()["payload"]["directed_assembly"] == true, "capabilities");
     f.data = data; f.type = 3;
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
     server.publish(f);
@@ -144,6 +145,30 @@ int main() {
     a.send_request("MODEM.GET_STATUS");
     auto status = a.read()["payload"];
     require(status["decoded_frames"] == 1 && status["clients"] == 2, "status");
+    a.send_request("SUBSCRIBE", {{"events", {"RX.BUFFER", "RX.DIRECTED", "RX.INCOMPLETE"}}});
+    require(a.read()["type"] == "RESPONSE", "assembly subscription");
+    const auto messages = vc::build_message_frames("KO4YAW", "DM79", "",
+        "KF5HCR MSG LOOPBACK ASSEMBLY", false, false, 0);
+    const auto now = js8modem::utc_milliseconds();
+    const auto current_slot = now - now % 15000;
+    for (std::size_t i = 0; i < messages.size(); ++i) {
+      const auto slot = current_slot - static_cast<long long>(messages.size() - 1 - i) * 15000;
+      const auto seconds = static_cast<std::time_t>((slot + 14000) / 1000);
+      std::tm tm{};
+      gmtime_r(&seconds, &tm);
+      js8core::events::Decoded d;
+      d.data = messages[i].first; d.type = messages[i].second;
+      d.utc = tm.tm_hour * 10000 + tm.tm_min * 100 + tm.tm_sec;
+      d.mode = 0; d.frequency = 1600;
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      server.publish(d);
+      auto event = a.read();
+      if (i + 1 == messages.size()) {
+        require(event["type"] == "RX.DIRECTED" &&
+                event["payload"]["text"] == "LOOPBACK ASSEMBLY" &&
+                event["payload"]["integrity"]["verified"] == true, "directed API event");
+      } else require(event["type"] == "RX.BUFFER", "buffer API event");
+    }
     server.stop();
     require(!server.running(), "stop");
     return 0;

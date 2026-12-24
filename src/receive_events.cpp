@@ -1,6 +1,8 @@
 #include "js8modem/receive_events.hpp"
 
 #include <chrono>
+#include <algorithm>
+#include <stdexcept>
 #include <cmath>
 #include <ctime>
 #include <iomanip>
@@ -9,6 +11,18 @@
 namespace js8modem {
 namespace vc = js8core::protocol::varicode;
 using json = nlohmann::json;
+
+bool valid_station_callsign(const std::string& call) {
+  if (call.empty() || call.size() > 10 || call.front() == '/' || call.back() == '/' ||
+      call.find("//") != std::string::npos) return false;
+  bool letter = false, digit = false;
+  for (char ch : call) {
+    if (ch >= 'A' && ch <= 'Z') letter = true;
+    else if (ch >= '0' && ch <= '9') digit = true;
+    else if (ch != '/') return false;
+  }
+  return letter && digit && vc::is_valid_callsign(call, nullptr);
+}
 
 std::string utc_now() {
   const auto now = std::chrono::system_clock::now();
@@ -30,53 +44,66 @@ std::vector<ReceiveEvent> receive_events(const js8core::events::Decoded& f,
   std::uint8_t type = 0, bits = 0;
   std::uint16_t number = 0;
   bool alt = false;
-  // Use the same unpacking order as JS8Core and JS8Net.
-  if (f.type & 4) {
-    kind = "fast_data";
-    content = vc::unpack_fast_data_message(f.data);
-  } else if (auto data = vc::unpack_data_message(f.data); !data.empty()) {
-    kind = "data";
-    content = std::move(data);
-  } else if (auto hb = vc::unpack_heartbeat_message(f.data, &type, &alt, &bits); hb.size() >= 2) {
-    kind = "heartbeat";
-    source = hb[0];
-    if (hb.size() > 2) grid = hb.back();
-    parts = hb;
-    subtype = alt ? "alternate" : "normal";
-    bits3 = bits;
-  } else if (auto cmp = vc::unpack_compound_message(f.data, &type, &number, &bits); !cmp.empty()) {
-    kind = type == 2 ? "compound_directed" : "compound";
-    parts = cmp;
-    subtype = type;
-    extra = number;
-    bits3 = bits;
-    callsign = cmp[0];
-    // The upstream compound unpacker includes an empty placeholder.
-    std::vector<std::string> fields;
-    for (const auto& part : cmp) if (!part.empty()) fields.push_back(part);
-    if (kind == "compound_directed") {
-      destination = callsign;
-      if (fields.size() >= 2) command = fields[1];
-      // JS8Core encodes compound commands above the base grid range.
-      constexpr unsigned user_grid_start = 180 * 180 + 10;
-      if (number >= user_grid_start && number < 32767) {
-        std::uint8_t argument = 0;
-        command_id = vc::unpack_cmd(static_cast<std::uint8_t>(number - user_grid_start), &argument);
+  try {
+    // Use the same unpacking order as JS8Core and JS8Net.
+    if (f.type & 4) {
+      kind = "fast_data";
+      content = vc::unpack_fast_data_message(f.data);
+    } else if (auto data = vc::unpack_data_message(f.data); !data.empty()) {
+      kind = "data";
+      content = std::move(data);
+    } else if (auto hb = vc::unpack_heartbeat_message(f.data, &type, &alt, &bits); hb.size() >= 2) {
+      kind = "heartbeat";
+      source = hb[0];
+      if (hb.size() > 2) grid = hb.back();
+      parts = hb;
+      subtype = alt ? "alternate" : "normal";
+      bits3 = bits;
+    } else if (auto cmp = vc::unpack_compound_message(f.data, &type, &number, &bits); !cmp.empty()) {
+      kind = type == 2 ? "compound_directed" : "compound";
+      parts = cmp;
+      subtype = type;
+      extra = number;
+      bits3 = bits;
+      callsign = cmp[0];
+      // The upstream compound unpacker includes an empty placeholder.
+      std::vector<std::string> fields;
+      for (const auto& part : cmp) if (!part.empty()) fields.push_back(part);
+      if (kind == "compound_directed") {
+        destination = callsign;
+        if (fields.size() >= 2) command = fields[1];
+        // JS8Core encodes compound commands above the base grid range.
+        constexpr unsigned user_grid_start = 180 * 180 + 10;
+        if (number >= user_grid_start && number < 32767) {
+          std::uint8_t argument = 0;
+          command_id = vc::unpack_cmd(static_cast<std::uint8_t>(number - user_grid_start), &argument);
+        }
+      } else {
+        if (fields.size() >= 2) grid = vc::rstrip(fields[1]);
+        if (!grid.empty() && grid.front() == ' ') grid.erase(0, 1);
+        // A compound frame can be part of a larger message.
       }
-    } else {
-      if (fields.size() >= 2) grid = vc::rstrip(fields[1]);
-      if (!grid.empty() && grid.front() == ' ') grid.erase(0, 1);
-      // A compound frame can be part of a larger message.
+    } else if (auto dir = vc::unpack_directed_message(f.data, &type); dir.size() >= 3) {
+      kind = "directed";
+      source = dir[0];
+      destination = dir[1];
+      auto valid_address = [](const std::string& call) {
+        return call == "<....>" || valid_station_callsign(call) || vc::is_group_allowed(call);
+      };
+      if (!valid_address(source) || !valid_address(destination))
+        throw std::invalid_argument("Invalid directed callsign");
+      command = dir[2];
+      parts = dir;
+      subtype = type;
+      std::uint8_t remainder = 0;
+      command_id = static_cast<unsigned>(vc::unpack72bits(f.data, &remainder) & 31u);
     }
-  } else if (auto dir = vc::unpack_directed_message(f.data, &type); dir.size() >= 3) {
-    kind = "directed";
-    source = dir[0];
-    destination = dir[1];
-    command = dir[2];
-    parts = dir;
-    subtype = type;
-    std::uint8_t remainder = 0;
-    command_id = static_cast<unsigned>(vc::unpack72bits(f.data, &remainder) & 31u);
+  } catch (const std::exception&) {
+    // Malformed packed values must not stop the API worker.
+    kind = "unknown";
+    content.clear(); source.clear(); destination.clear(); command.clear(); grid.clear(); callsign.clear();
+    command_id = nullptr; subtype = nullptr; extra = nullptr; bits3 = nullptr;
+    parts = json::array();
   }
   json metadata = {
     {"observed_at", observed_at}, {"core_utc", f.utc}, {"snr_db", f.snr},
@@ -98,7 +125,7 @@ std::vector<ReceiveEvent> receive_events(const js8core::events::Decoded& f,
   std::vector<ReceiveEvent> events;
   events.emplace_back("RX.FRAME", std::move(frame));
   events.emplace_back("RX.ACTIVITY", metadata);
-  if (!source.empty() && vc::is_valid_callsign(source, nullptr)) {
+  if (valid_station_callsign(source)) {
     metadata["callsign"] = source;
     metadata["classification"] = kind;
     events.emplace_back("RX.SPOT", std::move(metadata));

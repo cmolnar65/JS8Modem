@@ -70,7 +70,7 @@ add_library(js8modem_hardware STATIC src/alsa_audio.cpp src/hamlib_device.cpp sr
 target_link_libraries(js8modem_hardware PUBLIC js8modem_support js8core::js8core
   PRIVATE PkgConfig::ALSA js8modem_hamlib)
 
-add_library(js8modem_api STATIC src/api_server.cpp src/receive_events.cpp)
+add_library(js8modem_api STATIC src/api_server.cpp src/receive_events.cpp src/directed_assembler.cpp)
 target_link_libraries(js8modem_api PUBLIC js8modem_support js8core::js8core nlohmann_json::nlohmann_json
   PRIVATE Threads::Threads)
 
@@ -80,6 +80,9 @@ target_link_libraries(js8modem PRIVATE js8modem_hardware js8modem_api)
 option(JS8MODEM_BUILD_TESTS "Build focused offline JS8Modem tests" OFF)
 if(JS8MODEM_BUILD_TESTS)
   enable_testing()
+  add_executable(js8modem-assembly-test tests/assembly_test.cpp)
+  target_link_libraries(js8modem-assembly-test PRIVATE js8modem_api)
+  add_test(NAME directed-assembly COMMAND js8modem-assembly-test)
   add_executable(js8modem-api-test tests/api_test.cpp)
   target_link_libraries(js8modem-api-test PRIVATE js8modem_api Threads::Threads)
   add_test(NAME api-loopback COMMAND js8modem-api-test)
