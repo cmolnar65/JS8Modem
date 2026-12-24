@@ -34,6 +34,23 @@ relevant changes.
 
 ## Outstanding verification
 
+- [ ] Add and run encoded-frame regression coverage for bare QUERY MSGS /
+  QUERY MSGS? requests, including supported standard and compound callsign
+  forms and modes A, B, and E. Verify that the final directed header with no
+  data produces `RX.INCOMPLETE` with `command_form="bare_query_msgs"`,
+  `reason="missing_checksum"`, `structurally_complete=true`, and unverified
+  integrity; it must not produce `RX.DIRECTED`.
+- [ ] Cover data-bearing QUERY MSGS with a valid checksum, missing checksum,
+  and checksum mismatch. Verify that only valid checksummed content is
+  verified and that none of these cases receives the bare-command marker.
+  Also check incomplete sequences, unresolved identities, and unrelated
+  commands for absence of the marker.
+- [ ] Verify the installed JS8Modem build on KO4YAW with an actual bare
+  QUERY MSGS request and inspect its API event. After the corresponding BBS
+  integration is available, verify end-to-end handling and port-card
+  authorization in the BBS; record results in the BBS testing records.
+  The package has been installed and the service restarted, but this behavior
+  has not yet been reported verified.
 - [ ] Run the complete CMake build and CTest suite in a suitable environment;
   the full suite was not run in the previous assistant workspace.
 - [ ] Verify reception of a JS8Modem transmission by another station or an
