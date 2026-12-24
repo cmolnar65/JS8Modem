@@ -1,0 +1,51 @@
+# JS8Modem development TODO
+
+This is a starting inventory based on the current source, documentation, and
+the December 24, 2026 handoff. Candidate enhancements below are not approved
+requirements. Add previously agreed roadmap items when their details are
+available, and update this file as work is completed. Do not modify the pinned
+JS8Core submodule as part of JS8Modem work.
+
+## Development candidates
+
+- [ ] Review directed-message assembly behavior for frequency collisions,
+  delayed or out-of-order decodes, missing slots, and ambiguous frame
+  associations; identify safe improvements and maintain the distinction between
+  verified messages and unverified observations. Do not reconstruct missing text.
+- [ ] Review visibility and handling of dropped receive frames and slow API
+  clients under load; determine whether additional diagnostics or recovery
+  are needed.
+- [ ] Evaluate recovery and operator diagnostics for audio playback failures,
+  capture loss, rig disconnects, and PTT release failures. Preserve safe PTT
+  behavior and existing recoverable-error handling.
+- [ ] Evaluate whether runtime mode and audio-offset changes should optionally
+  persist across restarts; they currently return to configuration defaults.
+- [ ] Evaluate additional security and deployment options for remote API access.
+  The existing TCP API sends tokens and traffic in plaintext and requires a
+  secure tunnel or encrypted network for remote use.
+- [ ] Review packaging and release distribution needs, including whether an APT
+  repository is desired. The current local Debian package installation does not
+  configure one.
+
+These are review items, not claims that the current behavior is broken or that
+each proposed change is required. Maintain API compatibility where practical
+and update API, configuration, installation, and hardware documentation for
+relevant changes.
+
+## Outstanding verification
+
+- [ ] Run the complete CMake build and CTest suite in a suitable environment;
+  the full suite was not run in the previous assistant workspace.
+- [ ] Verify reception of a JS8Modem transmission by another station or an
+  independent receiver. The logged heartbeat reached TX.END and PTT released,
+  but TX.END alone does not confirm remote reception.
+- [ ] Continue production verification of receive and transmit behavior,
+  including multi-frame directed messages, integrity classification, SNR
+  reports, queue and cancellation events, and recovery from hardware or rig
+  interruptions. Record results and any observed defects separately.
+- [ ] Before changing audio device configuration, verify the live KO4YAW device
+  mapping. The previously working FT-818 path was the C-Media device on ALSA
+  card 3, but numeric indexes may change.
+
+The shared Anything Goes BBS JS8 Console receive display was reported verified.
+Its detailed testing status belongs in the current BBS checklist and handoff.
