@@ -34,6 +34,21 @@ relevant changes.
 
 ## Outstanding verification
 
+- [ ] Add and run encoded-frame regression coverage for valid custom group
+  destinations (including @IDARES), standard groups, standard and compound
+  station callsigns, and compound identity sequences. Cover invalid group
+  syntax and unresolved identities without accepting them.
+- [ ] Verify that structurally complete checksum-less commands such as SNR?
+  produce the additive `command_form="checksumless_command"` marker while
+  retaining unverified integrity and `reason="integrity_not_available"`.
+  Check incomplete, ambiguous, missing-checksum and checksum-mismatch paths,
+  including bare QUERY MSGS, for unchanged behavior and correct markers.
+- [ ] After building and deploying this change, observe an actual custom-group
+  request and inspect the raw modem event. Coordinate BBS end-to-end testing
+  of group membership and authorization separately; the observed W7WXV event's
+  original modem reason was not captured, and this fix has not been verified
+  in production.
+
 - [ ] Add and run encoded-frame regression coverage for bare QUERY MSGS /
   QUERY MSGS? requests, including supported standard and compound callsign
   forms and modes A, B, and E. Verify that the final directed header with no

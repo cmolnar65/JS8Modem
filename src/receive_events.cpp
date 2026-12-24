@@ -24,6 +24,19 @@ bool valid_station_callsign(const std::string& call) {
   return letter && digit && vc::is_valid_callsign(call, nullptr);
 }
 
+bool valid_group_destination(const std::string& call) {
+  if (call.size() < 2 || call.front() != '@') return false;
+  // Preserve JS8Core's built-in group names, including region slash forms.
+  if (vc::is_group_allowed(call)) return true;
+  if (call[1] == '/' || call.back() == '/' || call.find("//") != std::string::npos) return false;
+  for (std::size_t i = 1; i < call.size(); ++i) {
+    const char ch = call[i];
+    if (!((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '/'))
+      return false;
+  }
+  return vc::is_valid_callsign(call, nullptr);
+}
+
 std::string utc_now() {
   const auto now = std::chrono::system_clock::now();
   const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
@@ -100,7 +113,7 @@ std::vector<ReceiveEvent> receive_events(const js8core::events::Decoded& f,
       source = dir[0];
       destination = dir[1];
       auto valid_address = [](const std::string& call) {
-        return call == "<....>" || valid_station_callsign(call) || vc::is_group_allowed(call);
+        return call == "<....>" || valid_station_callsign(call) || valid_group_destination(call);
       };
       if (!valid_address(source) || !valid_address(destination))
         throw std::invalid_argument("Invalid directed callsign");

@@ -130,6 +130,19 @@ ACK has no message checksum and is reported with
 Applications should treat these diagnostics as unverified observations.
 Frame-level decoding alone does not establish message integrity.
 
+A structurally complete directed command with no applicable message-level
+checksum, including SNR?, retains `reason="integrity_not_available"` and
+adds `command_form="checksumless_command"`. The event remains
+`RX.INCOMPLETE` with `structurally_complete=true` and
+`integrity.verified=false`; it is not an `RX.DIRECTED` event. This marker
+is not used for missing or mismatched required checksums or incomplete
+assembly. It describes decoded frame structure, not proof of sender identity
+or protection against undetected corruption.
+
+Resolved destinations may be station callsigns, built-in JS8 groups, or
+valid custom group names. This is address validation only: group membership,
+authorization and responses are client application policy.
+
 For a bare QUERY MSGS / QUERY MSGS? request, the assembler can observe a
 resolved directed header marked as the final frame, with no data frames.
 Such an `RX.INCOMPLETE` event includes the additive field

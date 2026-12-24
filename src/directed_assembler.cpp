@@ -42,7 +42,7 @@ bool station(const std::string& call) {
   return valid_station_callsign(call);
 }
 bool destination_ok(const std::string& call) {
-  return station(call) || (!call.empty() && call.front() == '@' && vc::is_group_allowed(call));
+  return station(call) || valid_group_destination(call);
 }
 bool placeholder(const std::string& call) { return call == "<....>"; }
 
@@ -117,8 +117,11 @@ ReceiveEvent finish(Buffer& b) {
     return result;
   }
   const int checksum_bits = vc::is_command_checksummed(b.command);
-  if (checksum_bits != 16 && checksum_bits != 32)
-    return incomplete(b, "integrity_not_available", true);
+  if (checksum_bits != 16 && checksum_bits != 32) {
+    auto result = incomplete(b, "integrity_not_available", true);
+    if (checksum_bits == 0) result.second["command_form"] = "checksumless_command";
+    return result;
+  }
   auto text = vc::lstrip(vc::rstrip(b.text));
   const std::size_t width = checksum_bits == 16 ? 3 : 6;
   if (text.size() <= width || text[text.size() - width - 1] != ' ')
@@ -276,7 +279,7 @@ std::vector<ReceiveEvent> DirectedAssembler::accept(const js8core::events::Decod
   b.frames.push_back(f);
   if (kind == "compound") {
     const auto call = f.value("callsign", std::string{});
-    if (!station(call) || b.identities.size() >= 2) {
+    if ((!station(call) && !valid_group_destination(call)) || b.identities.size() >= 2) {
       if (b.header) out.push_back(incomplete(b, "invalid_compound"));
       state.buffers.erase(state.buffers.begin() + index); return out;
     }
