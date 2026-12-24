@@ -18,6 +18,16 @@ ctest --test-dir build --output-on-failure
 
 For an alternative source location, set `JS8MODEM_CORE_DIR` to the pinned JS8Core source directory when configuring CMake.
 
+If a separate Hamlib installation under `/usr/local` is selected first, choose the distribution package explicitly when configuring a fresh build directory.
+
+```bash
+cmake -S . -B build-ubuntu -DCMAKE_BUILD_TYPE=Release \
+  -DJS8MODEM_BUILD_TESTS=ON \
+  -DJS8MODEM_HAMLIB_PKGCONFIG_DIR=/usr/lib/x86_64-linux-gnu/pkgconfig
+cmake --build build-ubuntu --parallel 2
+ctest --test-dir build-ubuntu --output-on-failure
+```
+
 ## Run
 
 ```bash

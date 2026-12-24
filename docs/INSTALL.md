@@ -14,6 +14,13 @@ cmake --build build-package --parallel 2
 sudo apt install ./build-package/js8modem_*.deb
 ```
 
+When another Hamlib installation is present under `/usr/local`, pass
+`-DJS8MODEM_HAMLIB_PKGCONFIG_DIR=/usr/lib/x86_64-linux-gnu/pkgconfig`
+to CMake on Ubuntu amd64. This selects the distribution's Hamlib metadata,
+headers and library. Use a fresh build directory after changing the selection.
+Verify the resulting library path with `ldd build-ubuntu/js8modem` when using
+that build directory.
+
 Install only the intended package if the directory contains multiple .deb files. A local package install does not configure an APT repository.
 
 The package installs the executable in `/usr/bin`, the configuration in `/etc/js8modem/`, the systemd unit in `/usr/lib/systemd/system/`, and documentation in `/usr/share/doc/js8modem/`. Installation reloads systemd when available. It does not enable or start the service.
