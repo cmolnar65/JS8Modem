@@ -19,6 +19,7 @@ The format is one `key=value` per line. Blank lines and lines beginning with `#`
 | rig_option.NAME | omitted | Hamlib configuration token and value |
 | rig_poll_ms | 1000 | 100 through 60000 |
 | reconnect_ms | 5000 | 500 through 300000 |
+| ptt_settle_ms | 250 | 0 through 5000 milliseconds after PTT confirms on, before TX readiness is reported |
 | api_enabled | false | true, false |
 | api_bind | required when enabled | Numeric IPv4 address of the listening interface |
 | api_port | required when enabled | 1 through 65535 |

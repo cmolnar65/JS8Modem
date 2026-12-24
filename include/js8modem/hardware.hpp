@@ -32,7 +32,7 @@ class RigControlAdapter : public js8core::RigControl {
 
 std::unique_ptr<RigControlAdapter> make_rig_control(
     std::unique_ptr<RigDevice> device, int poll_ms, int reconnect_ms, Logger& logger,
-    std::shared_ptr<std::atomic<bool>> capture_ready = {});
+    std::shared_ptr<std::atomic<bool>> capture_ready = {}, int ptt_settle_ms = 250);
 std::unique_ptr<RigDevice> make_hamlib_device(const Config& config);
 std::unique_ptr<js8core::AudioInput> make_alsa_input(
     const Config& config, Logger& logger, std::shared_ptr<std::atomic<bool>> capture_ready = {});

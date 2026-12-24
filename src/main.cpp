@@ -88,7 +88,8 @@ int main(int argc, char** argv) {
     }
     if (config.rig_enabled) {
       rig = js8modem::make_rig_control(js8modem::make_hamlib_device(config),
-                                      config.rig_poll_ms, config.reconnect_ms, logger, capture_ready);
+                                      config.rig_poll_ms, config.reconnect_ms, logger, capture_ready,
+                                      config.ptt_settle_ms);
     }
     std::unique_ptr<js8modem::ApiServer> api;
     if (config.api_enabled) {

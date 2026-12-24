@@ -13,8 +13,9 @@ namespace {
 class RigControl final : public RigControlAdapter {
  public:
   RigControl(std::unique_ptr<RigDevice> device, int poll, int retry, Logger& logger,
-             std::shared_ptr<std::atomic<bool>> ready)
-      : device_(std::move(device)), poll_(poll), retry_(retry), logger_(logger), ready_(std::move(ready)) {}
+             std::shared_ptr<std::atomic<bool>> ready, int ptt_settle_ms)
+      : device_(std::move(device)), poll_(poll), retry_(retry), logger_(logger),
+        ready_(std::move(ready)), ptt_settle_ms_(ptt_settle_ms) {}
   ~RigControl() override { stop(); }
 
   bool start(js8core::RigStateHandler state, js8core::RigErrorHandler) override {
@@ -164,8 +165,22 @@ class RigControl final : public RigControlAdapter {
             std::lock_guard lock(mutex_);
             if (stopping_) break;
           }
-          if (desired.ptt && ready_ && !ready_->load())
-            throw std::runtime_error("PTT blocked while audio capture is unavailable");
+          if (desired.ptt && ready_ && !ready_->load()) {
+            // Capture startup is asynchronous. Preserve the PTT request until
+            // the input adapter has delivered a buffer instead of disconnecting
+            // rig control during normal audio startup.
+            bool cancelled = false;
+            std::unique_lock lock(mutex_);
+            while (!stopping_ && !ready_->load()) {
+              cancelled = std::any_of(commands_.begin(), commands_.end(),
+                                      [](const Command& queued) { return !queued.state.ptt; });
+              if (cancelled) break;
+              wake_.wait_for(lock, std::chrono::milliseconds(50));
+            }
+            if (stopping_) break;
+            if (cancelled) continue;
+          }
+          const bool ptt_was_on = last.ptt;
           if (!desired.ptt && (last.ptt || key_may_be_on_)) {
             device_->set_ptt(false);
             last.ptt = false;
@@ -179,6 +194,8 @@ class RigControl final : public RigControlAdapter {
             device_->set_ptt(true);
           }
           last = device_->read();
+          if (desired.ptt && !ptt_was_on && last.ptt && ptt_settle_ms_ > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(ptt_settle_ms_));
           if (!desired.ptt && !last.ptt) key_may_be_on_ = false;
           last.online = true;
           publish(last);
@@ -207,6 +224,7 @@ class RigControl final : public RigControlAdapter {
   int poll_, retry_;
   Logger& logger_;
   std::shared_ptr<std::atomic<bool>> ready_;
+  int ptt_settle_ms_;
   js8core::RigStateHandler state_handler_;
   mutable std::mutex mutex_;
   std::condition_variable wake_;
@@ -225,7 +243,8 @@ class RigControl final : public RigControlAdapter {
 
 std::unique_ptr<RigControlAdapter> make_rig_control(
     std::unique_ptr<RigDevice> device, int poll_ms, int reconnect_ms, Logger& logger,
-    std::shared_ptr<std::atomic<bool>> ready) {
-  return std::make_unique<RigControl>(std::move(device), poll_ms, reconnect_ms, logger, std::move(ready));
+    std::shared_ptr<std::atomic<bool>> ready, int ptt_settle_ms) {
+  return std::make_unique<RigControl>(std::move(device), poll_ms, reconnect_ms, logger,
+                                     std::move(ready), ptt_settle_ms);
 }
 }  // namespace js8modem

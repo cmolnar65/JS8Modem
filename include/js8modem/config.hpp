@@ -22,6 +22,7 @@ struct Config {
   std::map<std::string, std::string> rig_options;
   int rig_poll_ms = 1000;
   int reconnect_ms = 5000;
+  int ptt_settle_ms = 250;
   bool api_enabled = false;
   std::string api_bind;
   int api_port = 0;

@@ -92,6 +92,7 @@ Config load_config(const std::filesystem::path& path) {
     }
     else if (key == "rig_poll_ms") config.rig_poll_ms = integer(100, 60000);
     else if (key == "reconnect_ms") config.reconnect_ms = integer(500, 300000);
+    else if (key == "ptt_settle_ms") config.ptt_settle_ms = integer(0, 5000);
     else if (key == "api_enabled") config.api_enabled = boolean();
     else if (key == "api_bind") config.api_bind = value;
     else if (key == "api_port") config.api_port = integer(1, 65535);
