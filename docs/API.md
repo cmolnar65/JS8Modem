@@ -130,6 +130,19 @@ ACK has no message checksum and is reported with
 Applications should treat these diagnostics as unverified observations.
 Frame-level decoding alone does not establish message integrity.
 
+For a bare QUERY MSGS / QUERY MSGS? request, the assembler can observe a
+resolved directed header marked as the final frame, with no data frames.
+Such an `RX.INCOMPLETE` event includes the additive field
+`command_form="bare_query_msgs"`. For compatibility its existing
+`reason="missing_checksum"` is retained; `structurally_complete=true` and
+`integrity.verified=false` describe the observed form, not checksum-verified
+content. This field is not emitted for data-bearing requests, missing or
+mismatched checksums in received data, unresolved identities, or incomplete
+frame sequences. It does not authenticate the sender or prove the sender's
+original intent if frame flags or other transmitted information were corrupted.
+Clients may explicitly recognize this form while continuing to reject other
+`missing_checksum` and all `checksum_mismatch` events.
+
 JS8 frames have no sequence number for individual data chunks. The modem
 requires consecutive slots and a matching checksum for verified completion.
 It does not reconstruct missing text. Frequency collisions or delayed decodes

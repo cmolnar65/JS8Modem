@@ -98,6 +98,24 @@ void resolve_identities(Buffer& b) {
 ReceiveEvent finish(Buffer& b) {
   if (!b.first || !station(b.source) || !destination_ok(b.destination) || !b.identities.empty())
     return incomplete(b, "unresolved_callsign");
+  // Preserve the legacy reason while identifying the observed bare form.
+  // A final directed header with no data frames is distinct from received
+  // payload with a missing or invalid checksum, but is not integrity-verified.
+  const auto command = vc::lstrip(vc::rstrip(b.command));
+  const bool header_final = !b.frames.empty() &&
+      (b.frames.back().value("classification", std::string{}) == "directed" ||
+       b.frames.back().value("classification", std::string{}) == "compound_directed") &&
+      b.frames.back().value("last", false);
+  const bool no_data = std::none_of(b.frames.begin(), b.frames.end(), [](const json& frame) {
+    const auto kind = frame.value("classification", std::string{});
+    return kind == "data" || kind == "fast_data";
+  });
+  if (b.command_id == 12 && (command == "QUERY MSGS" || command == "QUERY MSGS?") &&
+      header_final && no_data && b.text.empty() && b.command_argument.empty()) {
+    auto result = incomplete(b, "missing_checksum", true);
+    result.second["command_form"] = "bare_query_msgs";
+    return result;
+  }
   const int checksum_bits = vc::is_command_checksummed(b.command);
   if (checksum_bits != 16 && checksum_bits != 32)
     return incomplete(b, "integrity_not_available", true);
