@@ -171,6 +171,33 @@ the selected Hamlib or external VOX configuration have been supplied. `TX.SEND` 
 `force_data`. Requests enter a bounded FIFO queue. A response with
 `accepted=true` means only that the modem queued the request.
 
+Before queueing, the modem uppercases ASCII letters in `text` and
+`selected_call`, like the JS8Call transmit editor. Supported printable ASCII
+characters, including `!`, `,`, and spaces, are preserved; control characters
+(including newlines and tabs), DEL, and non-ASCII/UTF-8 are rejected with an
+`ERROR` response whose code is `unsupported_character`. No request is queued
+in that case. Clients should handle this error; older clients sending only
+supported text need no API changes. The browser's `TX.MESSAGE` shows normalized
+text. Normalization also applies with `force_data`; when both force flags are
+set, `force_data` takes precedence as before.
+
+JS8Core parses station and selected-call headers and strips the separator and
+leading spaces from buffered command bodies as before; spaces within a body
+are retained when representable. Checksums are computed on the normalized
+body passed to the encoder. The modem decodes the generated data frames before
+transmission and rejects a directed body or forced-data payload if it does not
+match the expected encoded text and checksum. A request accepted into the
+queue can therefore subsequently produce `TX.ERROR` with reason
+`message_cannot_be_encoded_losslessly`; no transmission is started for that
+request. For example, forced data beginning with the modem's own callsign and
+a colon is rejected because the pinned JS8Core would strip that prefix. Other
+existing encoding failures remain `message_cannot_be_encoded`.
+
+The JS8Core `@APRSIS` exception remains in effect: `MSG` and `MSG TO:` data
+addressed to `@APRSIS` do not get a message-level checksum. Bare commands and
+other checksum-less messages also remain unverified; a checksum does not
+establish sender identity or remote delivery.
+
 Station locators longer than six characters are reduced to six characters
 when JS8Core creates a compound identity frame.
 

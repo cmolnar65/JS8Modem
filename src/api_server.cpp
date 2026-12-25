@@ -1,4 +1,5 @@
 #include "js8modem/api_server.hpp"
+#include "js8modem/tx_text.hpp"
 #include "js8modem/receive_events.hpp"
 #include "js8modem/directed_assembler.hpp"
 #include <js8core/protocol/submode.hpp>
@@ -175,10 +176,10 @@ struct ApiServer::Impl {
         started_tx = false; frame_index = 0; built_frames.clear();
         try {
           if (!engine || !engine_running.load()) throw std::runtime_error("engine_not_running");
-          js8core::protocol::varicode::MessageInfo info;
-          built_frames = js8core::protocol::varicode::build_message_frames(
-              config.station_callsign, config.station_grid.substr(0, std::min<std::size_t>(6, config.station_grid.size())), current->selected_call,
-              current->text, current->force_identify, current->force_data, current->mode, &info);
+          const auto mycall = normalize_tx_text(config.station_callsign);
+          const auto grid = normalize_tx_text(config.station_grid.substr(0, std::min<std::size_t>(6, config.station_grid.size())));
+          built_frames = build_tx_frames(mycall, grid, current->selected_call,
+              current->text, current->force_identify, current->force_data, current->mode);
           if (built_frames.empty()) throw std::runtime_error("message_cannot_be_encoded");
           const auto smode = current->mode == 0 ? js8core::protocol::SubmodeId::A :
               current->mode == 1 ? js8core::protocol::SubmodeId::B : js8core::protocol::SubmodeId::E;
@@ -186,8 +187,8 @@ struct ApiServer::Impl {
           if (!descriptor) throw std::runtime_error("unsupported_mode");
           period_seconds = descriptor->tx_seconds;
           js8core::TxMessageRequest tx;
-          tx.text = current->text; tx.my_call = config.station_callsign;
-          tx.my_grid = config.station_grid.substr(0, std::min<std::size_t>(6, config.station_grid.size()));
+          tx.text = current->text; tx.my_call = mycall;
+          tx.my_grid = grid;
           tx.selected_call = current->selected_call; tx.submode = current->mode;
           tx.audio_frequency_hz = current->frequency; tx.tx_delay_s = current->delay;
           tx.force_identify = current->force_identify; tx.force_data = current->force_data;
@@ -427,6 +428,12 @@ struct ApiServer::Impl {
         const auto mode = payload.value("mode", std::string("A")); tx.mode = mode == "A" ? 0 : mode == "B" ? 1 : mode == "E" ? 2 : -1;
         if (tx.mode < 0 || !(speed_mask.load() & (1 << tx.mode))) { error("unsupported_mode", "Requested mode is not enabled"); return; }
         tx.selected_call = payload.value("selected_call", std::string());
+        try {
+          tx.text = normalize_tx_text(tx.text);
+          tx.selected_call = normalize_tx_text(tx.selected_call);
+        } catch (const std::invalid_argument&) {
+          error("unsupported_character", "TX text and selected_call must contain only supported printable ASCII characters"); return;
+        }
         tx.frequency = payload.value("audio_frequency_hz", config.tx_audio_frequency_hz);
         tx.delay = payload.value("tx_delay_s", config.tx_delay_s);
         tx.force_identify = payload.value("force_identify", false); tx.force_data = payload.value("force_data", false);

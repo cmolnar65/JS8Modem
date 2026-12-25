@@ -1,4 +1,5 @@
 #include "js8modem/directed_assembler.hpp"
+#include "js8modem/tx_text.hpp"
 
 #include <cmath>
 #include <ctime>
@@ -57,8 +58,93 @@ bool reason(const std::vector<ReceiveEvent>& events, const std::string& value) {
   return false;
 }
 
+std::uint16_t kermit(const std::string& text) {
+  std::uint16_t crc = 0;
+  for (unsigned char c : text) {
+    crc ^= c;
+    for (int i = 0; i < 8; ++i) crc = (crc & 1) ? (crc >> 1) ^ 0x8408 : crc >> 1;
+  }
+  return crc;
+}
+
+std::string data_text(const Frames& frames) {
+  std::string result;
+  for (auto& [data, flags] : frames)
+    result += flags & 4 ? vc::unpack_fast_data_message(data) : vc::unpack_data_message(data);
+  return result;
+}
+
 int main() {
   try {
+    // Exercise the same normalized inputs and frame builder as the TX worker.
+    const std::string mixed = "WD5EED MSG Merry Christmas! 73, Chris KO4YAW";
+    const std::string upper = "WD5EED MSG MERRY CHRISTMAS! 73, CHRIS KO4YAW";
+    require(normalize_tx_text(mixed) == upper, "uppercase normalization");
+    for (const auto& bad : {std::string("HELLO\nWORLD"), std::string("HELLO\tWORLD"),
+                            std::string("HELLO \xc3\xa9"), std::string("HELLO\x7f")}) {
+      bool rejected = false;
+      try { (void)normalize_tx_text(bad); } catch (const std::invalid_argument&) { rejected = true; }
+      require(rejected, "unsupported input must be rejected");
+    }
+    for (int submode : {0, 1, 2}) {
+      const int mode = submode == 2 ? 4 : submode;
+      auto normalized = build_tx_frames("KO4YAW", "DM79", "", normalize_tx_text(mixed), false, false, submode);
+      auto uppercase = build_tx_frames("KO4YAW", "DM79", "", upper, false, false, submode);
+      require(normalized == uppercase, "mixed and uppercase frames differ");
+      if (submode == 0) require(normalized.size() == 4, "production example frame count");
+      require(build_tx_frames("KO4YAW", "DM79", "", normalize_tx_text("ko4yaw: " + mixed), false, false, submode) == normalized,
+              "explicit sender prefix");
+      const auto decoded_body = data_text(normalized);
+      const auto body = std::string("MERRY CHRISTMAS! 73, CHRIS KO4YAW");
+      require(decoded_body == body + " DMD", "decoded mixed case checksum and punctuation");
+      require(vc::unpack16bits(decoded_body.substr(decoded_body.size() - 3)) == kermit(body),
+              "independent CRC-16/KERMIT over decoded body");
+      DirectedAssembler assembler;
+      auto received = run(assembler, normalized, midnight, mode);
+      auto result = find(received, "RX.DIRECTED");
+      require(result && (*result)["text"] == body && (*result)["integrity"]["verified"] == true,
+              "decoded and reassembled directed message");
+      auto selected = build_tx_frames("KO4YAW", "DM79", normalize_tx_text("wd5eed"),
+          normalize_tx_text("msg Merry Christmas! 73, Chris KO4YAW"), false, false, submode);
+      require(selected == uppercase, "selected callsign");
+      for (const auto& calls : std::vector<std::pair<std::string, std::string>>{
+          {"EA8/KO4YAW", "WD5EED"}, {"KO4YAW", "WD5EED/4"}, {"EA8/KO4YAW", "WD5EED/4"}}) {
+        auto compound = build_tx_frames(calls.first, "DM79", "", calls.second + " MSG " + body, false, false, submode);
+        DirectedAssembler a;
+        auto events = run(a, compound, midnight, mode);
+        auto directed = find(events, "RX.DIRECTED");
+        require(directed && (*directed)["text"] == body && (*directed)["integrity"]["verified"] == true,
+                "compound reassembly");
+      }
+      auto msgto = build_tx_frames("KO4YAW", "DM79", "", normalize_tx_text("WD5EED MSG TO: test, punctuation!"), false, false, submode);
+      auto data = data_text(msgto);
+      require(data.size() > 4 && vc::unpack16bits(data.substr(data.size()-3)) == kermit(data.substr(0, data.size()-4)), "MSG TO checksum");
+      auto aprs = build_tx_frames("KO4YAW", "DM79", "", normalize_tx_text("@APRSIS MSG TO: test, punctuation!"), false, false, submode);
+      require(data_text(aprs) == "TEST, PUNCTUATION!", "APRSIS checksum exception");
+      auto aprs_msg = build_tx_frames("KO4YAW", "DM79", "", normalize_tx_text("@APRSIS MSG hello!"), false, false, submode);
+      require(data_text(aprs_msg) == "HELLO!", "APRSIS MSG checksum exception");
+      auto query = build_tx_frames("KO4YAW", "DM79", "", normalize_tx_text("WD5EED QUERY MSGS hello!"), false, false, submode);
+      auto query_data = data_text(query);
+      require(query_data.size() > 4 && vc::unpack16bits(query_data.substr(query_data.size()-3)) == kermit(query_data.substr(0, query_data.size()-4)), "QUERY MSGS checksum");
+      auto bare = build_tx_frames("KO4YAW", "DM79", "", "WD5EED QUERY MSGS?", false, false, submode);
+      require(data_text(bare).empty(), "bare query has no checksum data");
+      auto snr = build_tx_frames("KO4YAW", "DM79", "", "WD5EED SNR?", false, false, submode);
+      require(data_text(snr).empty(), "checksumless SNR request");
+      auto identify = build_tx_frames("KO4YAW", "DM79", "", normalize_tx_text("Hello, world!"), true, false, submode);
+      require(data_text(identify) == "KO4YAW: HELLO, WORLD!", "force identify");
+      auto forced = build_tx_frames("KO4YAW", "DM79", "", normalize_tx_text("Hello, world!"), true, true, submode);
+      require(data_text(forced) == "HELLO, WORLD!", "force data precedence");
+      auto forced_selected = build_tx_frames("KO4YAW", "DM79", "WD5EED", "HELLO, WORLD!", false, true, submode);
+      require(data_text(forced_selected) == "HELLO, WORLD!", "force data ignores selected call");
+      auto spaced = build_tx_frames("KO4YAW", "DM79", "", normalize_tx_text("WD5EED MSG   Hi  there!"), false, false, submode);
+      require(data_text(spaced).starts_with("HI  THERE! "), "buffered whitespace");
+    }
+    {
+      bool rejected = false;
+      try { (void)build_tx_frames("KO4YAW", "DM79", "", "KO4YAW: TEST", false, true, 0); }
+      catch (const std::runtime_error&) { rejected = true; }
+      require(rejected, "force data must not silently strip own callsign");
+    }
     for (int mode : {0, 1, 4}) {
       const int submode = mode == 0 ? 0 : mode == 1 ? 1 : 2;
       for (const auto& calls : std::vector<std::pair<std::string, std::string>>{

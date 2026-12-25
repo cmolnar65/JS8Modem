@@ -6,6 +6,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <chrono>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -111,11 +112,20 @@ int main() {
             wide_events[0].second["is_final"] == false, "wide payload");
 
     js8modem::Config config;
+    config.tx_enabled = true;
     config.api_bind = "127.0.0.1";
     config.api_port = 0;
     config.api_token = "test-token-123456789";
     js8modem::Logger logger(js8modem::LogLevel::Error);
     js8modem::ApiServer server(config, logger);
+    std::mutex monitor_mutex;
+    std::string monitor_message;
+    server.set_monitor_sink([&](const std::string& event) {
+      if (event.starts_with("TX.MESSAGE ")) {
+        std::lock_guard lock(monitor_mutex);
+        monitor_message = event;
+      }
+    });
     server.start();
     Socket a(server.bound_port()), b(server.bound_port());
     a.send_request("MODEM.GET_STATUS");
@@ -127,6 +137,17 @@ int main() {
       require(c->read()["payload"]["authenticated"] == true, "auth");
       c->send_request("SUBSCRIBE", {{"events", {"RX.FRAME"}}});
       require(c->read()["type"] == "RESPONSE", "subscribe");
+    }
+    a.send_request("TX.SEND", {{"request_id", "bad-character"}, {"text", "WD5EED MSG HELLO\nWORLD"}});
+    require(a.read()["payload"]["code"] == "unsupported_character", "TX rejects unsupported text before queue");
+    a.send_request("TX.SEND", {{"request_id", "bad-selected"}, {"text", "HELLO"}, {"selected_call", "WD5EED\t"}});
+    require(a.read()["payload"]["code"] == "unsupported_character", "TX rejects unsupported selected call");
+    a.send_request("TX.SEND", {{"request_id", "normalized"}, {"text", "WD5EED MSG Merry Christmas! 73, Chris KO4YAW"}});
+    require(a.read()["payload"]["accepted"] == true, "normalized TX accepted");
+    {
+      std::lock_guard lock(monitor_mutex);
+      require(monitor_message.find("WD5EED MSG MERRY CHRISTMAS! 73, CHRIS KO4YAW") != std::string::npos,
+              "queued monitor text normalized");
     }
     a.raw("{bad json}\n");
     require(a.read()["payload"]["code"] == "invalid_json", "invalid JSON");

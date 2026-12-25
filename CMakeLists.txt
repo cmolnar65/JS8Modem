@@ -70,7 +70,7 @@ add_library(js8modem_hardware STATIC src/alsa_audio.cpp src/hamlib_device.cpp sr
 target_link_libraries(js8modem_hardware PUBLIC js8modem_support js8core::js8core
   PRIVATE PkgConfig::ALSA js8modem_hamlib)
 
-add_library(js8modem_api STATIC src/api_server.cpp src/receive_events.cpp src/directed_assembler.cpp)
+add_library(js8modem_api STATIC src/api_server.cpp src/receive_events.cpp src/directed_assembler.cpp src/tx_text.cpp)
 target_link_libraries(js8modem_api PUBLIC js8modem_support js8core::js8core nlohmann_json::nlohmann_json
   PRIVATE Threads::Threads)
 

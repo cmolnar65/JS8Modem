@@ -32,7 +32,26 @@ each proposed change is required. Maintain API compatibility where practical
 and update API, configuration, installation, and hardware documentation for
 relevant changes.
 
+## Outgoing text normalization: offline checks
+
+Focused encoded-frame and API loopback regressions cover the reported mixed-case
+message, independent CRC-16/KERMIT verification, MSG TO:, QUERY MSGS, @APRSIS,
+checksum-less requests, punctuation, unsupported characters, selected and
+compound callsigns, whitespace, force flags, and modes A/B/E. Existing damaged
+and missing-checksum assembly cases are also exercised. These are offline
+checks, not proof of interoperability with a separate JS8Call installation.
+
 ## Outstanding verification
+
+- [ ] On KO4YAW, verify mixed-case `TX.SEND` for MSG and MSG TO: with
+  punctuation and compound callsigns against an independent JS8Call receiver,
+  including Normal, Fast and Slow as practical. Confirm BBS observes uppercase
+  text and a verified checksum, and test the `@APRSIS` exception without
+  interpreting modem completion as remote delivery. Check rejected unsupported
+  characters and existing clients. Obtain authorization before transmitting.
+- [ ] Build and package against production ALSA and Hamlib on KO4YAW; the
+  focused offline tests used local build dependencies and did not exercise
+  physical audio, PTT, or a radio.
 
 - [ ] When authorized, add and run focused VOX checks for config defaults and
   validation, legacy Hamlib operation, capture readiness and loss, playback
