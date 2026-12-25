@@ -146,8 +146,9 @@ with the operator's authorization for any further on-air directed test.
   reports, queue and cancellation events, and recovery from hardware or rig
   interruptions. Record results and any observed defects separately.
 - [ ] Before changing audio device configuration, verify the live KO4YAW device
-  mapping. The previously working FT-818 path was the C-Media device on ALSA
-  card 3, but numeric indexes may change.
+  mapping. The previously configured C-Media devices were `hw:3,0` and
+  `plughw:3,0`; their FT-818 labels are historical and that radio is no longer
+  in use. Numeric indexes and the actual hardware mapping may change.
 
 The shared Anything Goes BBS JS8 Console receive display was reported verified.
 Its detailed testing status belongs in the current BBS checklist and handoff.
