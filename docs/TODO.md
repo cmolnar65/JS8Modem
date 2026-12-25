@@ -41,17 +41,25 @@ compound callsigns, whitespace, force flags, and modes A/B/E. Existing damaged
 and missing-checksum assembly cases are also exercised. These are offline
 checks, not proof of interoperability with a separate JS8Call installation.
 
+## Outgoing text normalization: production observations
+
+On December 25, 2026, commit `01e46e4` was built and packaged on KO4YAW
+against Hamlib 4.6.5, installed with the existing configuration preserved,
+and started successfully. In Normal mode, Anything Goes BBS submitted two
+mixed-case MSG messages, to WD5EED and WB7TSQ. Both completed at the modem;
+the local receive observations were uppercase and classified `RX.DIRECTED`,
+indicating valid message-level checksums. Each station subsequently sent an
+ACK to KO4YAW, which the BBS reported as a possible direct match without a
+message ID. The ACKs do not prove storage or reading, nor do they independently
+verify the received text. WB7TSQ also responded to a separate SNR? query with
+-13 dB. No independent JS8Call receiver test was reported.
+
 ## Outstanding verification
 
-- [ ] On KO4YAW, verify mixed-case `TX.SEND` for MSG and MSG TO: with
-  punctuation and compound callsigns against an independent JS8Call receiver,
-  including Normal, Fast and Slow as practical. Confirm BBS observes uppercase
-  text and a verified checksum, and test the `@APRSIS` exception without
-  interpreting modem completion as remote delivery. Check rejected unsupported
-  characters and existing clients. Obtain authorization before transmitting.
-- [ ] Build and package against production ALSA and Hamlib on KO4YAW; the
-  focused offline tests used local build dependencies and did not exercise
-  physical audio, PTT, or a radio.
+- [ ] Verify mixed-case MSG and MSG TO: with punctuation and compound callsigns
+  against an independent JS8Call receiver, including Fast and Slow as practical.
+  Test the `@APRSIS` exception, rejected unsupported characters and existing
+  clients. Obtain authorization before additional transmissions.
 
 - [ ] When authorized, add and run focused VOX checks for config defaults and
   validation, legacy Hamlib operation, capture readiness and loss, playback
@@ -123,9 +131,10 @@ checks, not proof of interoperability with a separate JS8Call installation.
   has not yet been reported verified.
 - [ ] Run the complete CMake build and CTest suite in a suitable environment;
   the full suite was not run in the previous assistant workspace.
-- [ ] Verify reception of a JS8Modem transmission by another station or an
-  independent receiver. The logged heartbeat reached TX.END and PTT released,
-  but TX.END alone does not confirm remote reception.
+- [ ] Verify transmitted message text and integrity with an independent receiver.
+  WB7TSQ responded to an SNR? query, and WD5EED and WB7TSQ sent possible
+  matching ACKs after MSG transmissions. TX.END alone does not confirm remote
+  reception; ACKs without message IDs do not independently establish content.
 - [ ] Continue production verification of receive and transmit behavior,
   including multi-frame directed messages, integrity classification, SNR
   reports, queue and cancellation events, and recovery from hardware or rig
