@@ -23,7 +23,8 @@ struct Socket {
   explicit Socket(int port) {
     fd = socket(AF_INET, SOCK_STREAM, 0);
     require(fd >= 0, "socket");
-    timeval timeout{3, 0};
+    // Directed completions now include a two-second decoder-settling period.
+    timeval timeout{6, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     sockaddr_in address{};
     address.sin_family = AF_INET;
@@ -183,12 +184,15 @@ int main() {
       d.utc = tm.tm_hour * 10000 + tm.tm_min * 100 + tm.tm_sec;
       d.mode = 0; d.frequency = 1600;
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      auto published = std::chrono::steady_clock::now();
       server.publish(d);
       auto event = a.read();
       if (i + 1 == messages.size()) {
         require(event["type"] == "RX.DIRECTED" &&
                 event["payload"]["text"] == "LOOPBACK ASSEMBLY" &&
                 event["payload"]["integrity"]["verified"] == true, "directed API event");
+        require(std::chrono::steady_clock::now() - published >= std::chrono::milliseconds(1800),
+                "directed API event waits for decoder settling");
       } else require(event["type"] == "RX.BUFFER", "buffer API event");
     }
     server.stop();

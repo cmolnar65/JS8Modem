@@ -14,6 +14,9 @@ namespace js8modem {
 namespace {
 using json = nlohmann::json;
 namespace vc = js8core::protocol::varicode;
+// Decoder passes can publish conflicting results separately. This is a bounded
+// grace period, not a guarantee that no later decode will contradict a result.
+constexpr std::int64_t settle_ms = 2000;
 
 int period_seconds(int mode) {
   switch (mode) {
@@ -55,6 +58,7 @@ struct Buffer {
   std::string command_argument;
   std::vector<std::string> identities;
   std::vector<json> frames;
+  std::vector<std::pair<std::int64_t, double>> slots;
   bool header = false, first = false;
 };
 struct Seen {
@@ -63,7 +67,21 @@ struct Seen {
   std::int64_t slot, observed;
   std::string packed;
   int bits;
+  bool ambiguous = false;
 };
+
+struct Pending {
+  Buffer buffer;
+  std::int64_t ready_at;
+};
+
+bool contains_slot(const Buffer& b, int mode, std::int64_t slot, double frequency,
+                   double tolerance) {
+  if (b.mode != mode) return false;
+  return std::any_of(b.slots.begin(), b.slots.end(), [&](const auto& item) {
+    return item.first == slot && std::abs(item.second - frequency) <= tolerance;
+  });
+}
 
 json describe(const Buffer& b) {
   return {{"source", b.source}, {"destination", b.destination}, {"command", b.command},
@@ -169,6 +187,7 @@ struct DirectedAssembler::Impl {
   const std::size_t max_buffers, max_frames, max_text, max_seen;
   const std::int64_t retention_ms;
   std::vector<Buffer> buffers;
+  std::vector<Pending> pending;
   std::vector<Seen> seen;
 };
 
@@ -178,6 +197,12 @@ DirectedAssembler::~DirectedAssembler() = default;
 std::vector<ReceiveEvent> DirectedAssembler::expire(std::int64_t now) {
   std::vector<ReceiveEvent> out;
   auto& s = *impl_;
+  for (auto it = s.pending.begin(); it != s.pending.end();) {
+    if (now >= it->ready_at) {
+      out.push_back(finish(it->buffer));
+      it = s.pending.erase(it);
+    } else ++it;
+  }
   for (auto it = s.buffers.begin(); it != s.buffers.end();) {
     // Allow the next complete slot to be decoded before declaring a gap.
     if (now - it->last_observed > (it->period * 2000LL + s.timeout_grace_ms)) {
@@ -214,17 +239,50 @@ std::vector<ReceiveEvent> DirectedAssembler::accept(const js8core::events::Decod
 
   // Repeated decoder passes may report the same frame. Different payloads
   // in the same slot and frequency window are ambiguous.
+  bool duplicate = false, conflict = false, exact_frequency_seen = false;
+  std::vector<double> overlapping_frequencies;
   for (const auto& x : state.seen) {
     if (x.mode != d.mode || x.slot != *slot || std::abs(x.frequency - d.frequency) > state.frequency_tolerance) continue;
-    if (x.packed == d.data && x.bits == d.type) return out;
+    overlapping_frequencies.push_back(x.frequency);
+    if (x.frequency == d.frequency) exact_frequency_seen = true;
+    if (x.ambiguous || x.packed != d.data || x.bits != d.type) conflict = true;
+    else duplicate = true;
+  }
+  if (conflict) {
+    auto affected = [&](const Buffer& b) {
+      if (contains_slot(b, d.mode, *slot, d.frequency, state.frequency_tolerance)) return true;
+      return std::any_of(overlapping_frequencies.begin(), overlapping_frequencies.end(), [&](double hz) {
+        return contains_slot(b, d.mode, *slot, hz, state.frequency_tolerance);
+      });
+    };
+    for (auto& x : state.seen)
+      if (x.mode == d.mode && x.slot == *slot && std::abs(x.frequency - d.frequency) <= state.frequency_tolerance)
+        x.ambiguous = true;
+    if (state.seen.size() >= state.max_seen) state.seen.erase(state.seen.begin());
+    state.seen.push_back({d.mode, d.frequency, *slot, observed, d.data, d.type, true});
     for (auto it = state.buffers.begin(); it != state.buffers.end();) {
-      if (it->mode == d.mode && std::abs(it->frequency - d.frequency) <= state.frequency_tolerance) {
+      if (affected(*it)) {
         if (it->header) out.push_back(incomplete(*it, "ambiguous_slot"));
         it = state.buffers.erase(it);
       } else ++it;
     }
+    for (auto it = state.pending.begin(); it != state.pending.end();) {
+      if (affected(it->buffer)) {
+        out.push_back(incomplete(it->buffer, "ambiguous_slot"));
+        it = state.pending.erase(it);
+      } else ++it;
+    }
     auto b = isolated();
     out.push_back(incomplete(b, "ambiguous_slot"));
+    return out;
+  }
+  if (duplicate) {
+    // Retain distinct offsets as evidence: a later conflict may overlap a
+    // repeated decode even when it lies outside the first offset's window.
+    if (!exact_frequency_seen) {
+      if (state.seen.size() >= state.max_seen) state.seen.erase(state.seen.begin());
+      state.seen.push_back({d.mode, d.frequency, *slot, observed, d.data, d.type});
+    }
     return out;
   }
   if (state.seen.size() >= state.max_seen) state.seen.erase(state.seen.begin());
@@ -277,6 +335,7 @@ std::vector<ReceiveEvent> DirectedAssembler::accept(const js8core::events::Decod
   auto& b = state.buffers[index];
   b.last_slot = *slot; b.last_observed = observed;
   b.frames.push_back(f);
+  b.slots.emplace_back(*slot, d.frequency);
   if (kind == "compound") {
     const auto call = f.value("callsign", std::string{});
     if ((!station(call) && !valid_group_destination(call)) || b.identities.size() >= 2) {
@@ -332,7 +391,13 @@ std::vector<ReceiveEvent> DirectedAssembler::accept(const js8core::events::Decod
     state.buffers.erase(state.buffers.begin() + index); return out;
   }
   if (last) {
-    if (b.header) out.push_back(finish(b));
+    if (b.header) {
+      if (state.pending.size() >= state.max_buffers) {
+        out.push_back(incomplete(state.pending.front().buffer, "buffer_limit"));
+        state.pending.erase(state.pending.begin());
+      }
+      state.pending.push_back({std::move(b), observed + settle_ms});
+    }
     state.buffers.erase(state.buffers.begin() + index);
   } else out.push_back(progress(b));
   return out;

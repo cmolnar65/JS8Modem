@@ -7,10 +7,11 @@ modify the pinned JS8Core submodule as part of JS8Modem work.
 
 ## Development candidates
 
-- [ ] Review directed-message assembly behavior for frequency collisions,
-  delayed or out-of-order decodes, missing slots, and ambiguous frame
-  associations; identify safe improvements and maintain the distinction between
-  verified messages and unverified observations. Do not reconstruct missing text.
+- [ ] Verify the directed-assembly settling and collision changes under real
+  decoder timing and overlapping signals. The bounded two-second settling
+  interval cannot catch later conflicts; identical nearby signals may be
+  indistinguishable. Out-of-order and missing slots remain conservatively
+  rejected; evaluate reordering only if decoder timing evidence warrants it.
 - [ ] Review visibility and handling of dropped receive frames and slow API
   clients under load; determine whether additional diagnostics or recovery
   are needed.
@@ -40,6 +41,22 @@ compound callsigns, whitespace, force flags, and modes A/B/E. Existing damaged
 and missing-checksum assembly cases are also exercised. These are offline
 checks, not proof of interoperability with a separate JS8Call installation.
 
+## Directed assembly collision review: offline checks
+
+On December 25, 2026, the focused assembly regression passed when built
+directly against the pinned JS8Core protocol sources. It covers settling and
+conflicts in final and earlier slots, the three supported modes, single-frame
+observations, duplicate and ambiguity retention, overlapping frequency
+windows, old conflicts near newer candidates, and pending capacity. Existing
+checksum, missing-slot, out-of-order and callsign checks also passed.
+
+The API loopback regression passed with the new completion delay. This
+workspace lacked CMake and ALSA/Hamlib development packages, so it used a
+previously built JS8Core archive with the pinned engine source rebuilt into
+it; the other core source and headers were compared with the pinned checkout.
+The complete CMake build and CTest suite were not run. No on-air or production
+verification of this change has been reported.
+
 ## Outgoing text normalization: production observations
 
 On December 25, 2026, commit `01e46e4` was built and packaged on KO4YAW
@@ -61,6 +78,13 @@ but did not test a directed message checksum. Use a valid distinct destination
 with the operator's authorization for any further on-air directed test.
 
 ## Outstanding verification
+
+- [ ] Verify directed assembly on KO4YAW with actual decoder timing and, when
+  authorized, independent stations: normal messages, near-frequency collisions,
+  conflicting final and earlier slots, delayed decodes, missing slots, and
+  continued operation after ambiguous observations. Confirm two-second event
+  latency is acceptable to existing BBS and other API clients. Record any
+  conflicts arriving after the grace period and any defects separately.
 
 - [ ] Verify mixed-case MSG and MSG TO: with punctuation and compound callsigns
   against an independent JS8Call receiver, including Fast and Slow as practical.

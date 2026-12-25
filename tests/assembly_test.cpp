@@ -45,6 +45,11 @@ std::vector<ReceiveEvent> run(DirectedAssembler& a, const Frames& frames,
     auto events = feed(a, decoded(frames[i], slot, mode, hz), slot + (period - 1) * 1000);
     all.insert(all.end(), events.begin(), events.end());
   }
+  if (!frames.empty()) {
+    const auto observed = start + static_cast<std::int64_t>(frames.size() - 1) * period * 1000 + (period - 1) * 1000;
+    auto events = a.expire(observed + 2000);
+    all.insert(all.end(), events.begin(), events.end());
+  }
   return all;
 }
 
@@ -179,6 +184,8 @@ int main() {
               frame["content"] == report.first && frame["snr_db"] == -12, "SNR report preserved separately from receive SNR");
       DirectedAssembler a;
       auto events = a.accept(d, frame, midnight + 14000);
+      require(events.empty(), "heartbeat response waits for settling");
+      events = a.expire(midnight + 16000);
       auto* result = find(events, "RX.INCOMPLETE");
       require(result && (*result)["reported_snr_db"] == report.second &&
               (*result)["text"] == report.first && (*result)["integrity"]["verified"] == false &&
@@ -213,6 +220,127 @@ int main() {
     require(frames.size() >= 3, "multi-frame fixture");
     auto first = decoded(frames[0], midnight);
     auto second = decoded(frames[1], midnight + 15000);
+    for (int mode : {0, 1, 4}) {
+      const int period = mode == 0 ? 15 : mode == 1 ? 10 : 30;
+      auto message = vc::build_message_frames("KO4YAW", "DM79", "",
+          "KF5HCR MSG THIS IS A LONGER MESSAGE FOR TESTING", false, false,
+          mode == 4 ? 2 : mode);
+      DirectedAssembler a;
+      const auto last_slot = midnight + (message.size() - 1) * period * 1000LL;
+      const auto observed = last_slot + (period - 1) * 1000LL;
+      for (std::size_t i = 0; i < message.size(); ++i) {
+        auto slot = midnight + i * period * 1000LL;
+        auto events = feed(a, decoded(message[i], slot, mode), slot + (period - 1) * 1000LL);
+        require(!find(events, "RX.DIRECTED"), "final result waits for settling");
+      }
+      require(a.expire(observed + 1999).empty(), "settling deadline not reached");
+      auto final = decoded(message.back(), last_slot, mode);
+      int n = 0;
+      auto other = final;
+      other.data = vc::pack_data_message("OTHER DATA", &n);
+      auto events = feed(a, other, observed + 1999);
+      require(reason(events, "ambiguous_slot") && !find(events, "RX.DIRECTED"), "final conflict invalidates pending");
+      require(!find(a.expire(observed + 2000), "RX.DIRECTED"), "conflicted candidate never completes");
+      auto repeated = feed(a, final, observed + 2100);
+      require(reason(repeated, "ambiguous_slot"), "ambiguous slot stays poisoned");
+    }
+    {
+      auto ack = vc::build_message_frames("KO4YAW", "DM79", "", "KF5HCR ACK", false, false, 0);
+      require(ack.size() == 1, "single-frame ACK fixture");
+      DirectedAssembler a;
+      auto d = decoded(ack.front(), midnight);
+      require(!reason(feed(a, d, midnight + 14000), "integrity_not_available"), "single frame settles");
+      auto other = d;
+      int n = 0;
+      other.data = vc::pack_data_message("OTHER DATA", &n);
+      require(reason(feed(a, other, midnight + 15000), "ambiguous_slot"), "single frame conflict");
+      require(!reason(a.expire(midnight + 16000), "integrity_not_available"), "conflicted ACK not complete");
+    }
+    {
+      DirectedAssembler a;
+      feed(a, first, midnight + 14000);
+      // A new transmission at the same frequency supersedes the old one.
+      const auto new_start = midnight + 15000;
+      feed(a, decoded(frames[0], new_start), midnight + 29000);
+      auto conflict = first;
+      conflict.data = frames[1].first;
+      require(reason(feed(a, conflict, midnight + 29100), "ambiguous_slot"), "late old-slot conflict");
+      std::vector<ReceiveEvent> events;
+      for (std::size_t i = 1; i < frames.size(); ++i) {
+        auto slot = new_start + i * 15000LL;
+        events = feed(a, decoded(frames[i], slot), slot + 14000);
+      }
+      auto done = new_start + (frames.size() - 1) * 15000LL + 16000;
+      require(find(a.expire(done), "RX.DIRECTED"), "old conflict preserves newer candidate");
+    }
+    {
+      DirectedAssembler a;
+      auto events = run(a, frames);
+      require(find(events, "RX.DIRECTED"), "unambiguous candidate completes after settling");
+    }
+    {
+      DirectedAssembler a;
+      for (std::size_t i = 0; i < frames.size(); ++i) {
+        auto slot = midnight + i * 15000LL;
+        feed(a, decoded(frames[i], slot), slot + 14000);
+      }
+      auto last_observed = midnight + (frames.size() - 1) * 15000LL + 14000;
+      auto conflict = first;
+      conflict.data = frames[1].first;
+      auto events = feed(a, conflict, last_observed + 100);
+      require(reason(events, "ambiguous_slot"), "late earlier-slot conflict invalidates pending");
+      require(!find(a.expire(last_observed + 2000), "RX.DIRECTED"), "earlier conflict prevents completion");
+    }
+    {
+      DirectedAssembler a;
+      auto ack = vc::build_message_frames("KO4YAW", "DM79", "", "KF5HCR ACK", false, false, 0);
+      auto d = decoded(ack.front(), midnight);
+      feed(a, d, midnight + 14000);
+      require(feed(a, d, midnight + 14500).empty(), "single-frame duplicate does not repeat completion");
+      require(a.expire(midnight + 15999).empty(), "single-frame remains pending until boundary");
+      require(reason(a.expire(midnight + 16000), "integrity_not_available"), "single-frame settles at boundary");
+      require(a.expire(midnight + 17000).empty(), "completion emitted once");
+    }
+    {
+      Config config;
+      config.assembly_max_buffers = 1;
+      DirectedAssembler a(config);
+      auto ack = vc::build_message_frames("KO4YAW", "DM79", "", "KF5HCR ACK", false, false, 0);
+      feed(a, decoded(ack.front(), midnight, 0, 1300), midnight + 14000);
+      auto events = feed(a, decoded(ack.front(), midnight, 0, 1400), midnight + 14100);
+      require(reason(events, "buffer_limit"), "pending candidate limit is bounded");
+      require(reason(a.expire(midnight + 16100), "integrity_not_available"), "remaining pending candidate completes");
+    }
+    {
+      DirectedAssembler a;
+      feed(a, decoded(frames[0], midnight, 0, 1300), midnight + 14000);
+      feed(a, decoded(frames[0], midnight, 0, 1310), midnight + 14000);
+      auto events = feed(a, decoded(frames[1], midnight + 15000, 0, 1305), midnight + 29000);
+      require(reason(events, "ambiguous_frequency") && !find(events, "RX.DIRECTED"),
+              "overlapping tolerance windows reject ambiguous association");
+    }
+    {
+      DirectedAssembler a;
+      feed(a, decoded(frames[0], midnight, 0, 1300), midnight + 14000);
+      require(feed(a, decoded(frames[0], midnight, 0, 1305), midnight + 14100).empty(),
+              "nearby identical decode is deduplicated");
+      auto conflict = decoded(frames[1], midnight, 0, 1310);
+      require(reason(feed(a, conflict, midnight + 14200), "ambiguous_slot"),
+              "conflict overlapping retained duplicate invalidates candidate");
+      auto events = feed(a, decoded(frames[1], midnight + 15000), midnight + 29000);
+      require(!find(events, "RX.DIRECTED"), "overlapping duplicate conflict prevents completion");
+    }
+    {
+      DirectedAssembler a;
+      auto ack = vc::build_message_frames("KO4YAW", "DM79", "", "KF5HCR ACK", false, false, 0);
+      auto d = decoded(ack.front(), midnight);
+      feed(a, d, midnight + 14000);
+      require(reason(a.expire(midnight + 16000), "integrity_not_available"), "deadline publishes candidate");
+      auto other = d;
+      int n = 0;
+      other.data = vc::pack_data_message("OTHER DATA", &n);
+      require(reason(feed(a, other, midnight + 16001), "ambiguous_slot"), "later conflict still diagnosed");
+    }
     {
       DirectedAssembler a;
       feed(a, first, midnight + 14000);
@@ -256,6 +384,7 @@ int main() {
       int n = 0;
       auto bad = vc::pack_data_message("HELLO", &n);
       events = feed(a, decoded({bad, 2}, midnight + 15000), midnight + 29000);
+      events = a.expire(midnight + 31000);
       require(reason(events, "missing_checksum"), "missing checksum");
     }
     {
@@ -264,6 +393,7 @@ int main() {
       int n = 0;
       auto bad = vc::pack_data_message("HELLO BAD AAA", &n);
       auto events = feed(a, decoded({bad, 2}, midnight + 15000), midnight + 29000);
+      events = a.expire(midnight + 31000);
       require(reason(events, "checksum_mismatch"), "bad checksum");
     }
     {

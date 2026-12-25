@@ -110,6 +110,24 @@ are ignored. Conflicting frames, gaps, out-of-order frames, unresolved
 callsigns and timeouts prevent verified completion. Buffers and retained
 duplicates are bounded.
 
+Completed candidates are held for two seconds after the final decode before
+an `RX.DIRECTED` or structurally complete `RX.INCOMPLETE` event is emitted.
+This gives subsequent decoder passes time to report conflicting payloads in
+any slot belonging to that candidate. This applies to the directed, compound
+and data classifications used by assembly; it is not a general collision
+detector for every decoded frame type. A conflicting slot invalidates the
+affected candidate and remains ambiguous while its bounded observations are
+retained. A conflict in an older slot does not by itself discard a newer
+candidate that did not use that slot. The pending-completion queue is bounded
+by `assembly_max_buffers`; eviction emits an unverified `buffer_limit` event.
+The API worker's polling and load may add latency beyond the two seconds.
+
+This grace period is not a decoder completion guarantee. A conflict reported
+after the candidate has been emitted cannot retract it, and identical nearby
+decodes cannot always be distinguished from repeated passes. The assembler
+does not infer sender identity from the checksum. Events may be lost on process
+shutdown before the pending interval ends.
+
 `RX.BUFFER` reports the current source, destination, command, mode,
 offset, first and last inferred slot times, frame count and whether a header
 has arrived. These fields may be empty until resolved.
