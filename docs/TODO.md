@@ -1,10 +1,9 @@
 # JS8Modem development TODO
 
-This is a starting inventory based on the current source, documentation, and
-the December 24, 2026 handoff. Candidate enhancements below are not approved
-requirements. Add previously agreed roadmap items when their details are
-available, and update this file as work is completed. Do not modify the pinned
-JS8Core submodule as part of JS8Modem work.
+This inventory records candidate work and outstanding verification as of the
+December 25, 2026 handoff. Candidate enhancements are not approved requirements;
+start work only when requested. Update this file as work is completed. Do not
+modify the pinned JS8Core submodule as part of JS8Modem work.
 
 ## Development candidates
 
@@ -52,7 +51,14 @@ indicating valid message-level checksums. Each station subsequently sent an
 ACK to KO4YAW, which the BBS reported as a possible direct match without a
 message ID. The ACKs do not prove storage or reading, nor do they independently
 verify the received text. WB7TSQ also responded to a separate SNR? query with
--13 dB. No independent JS8Call receiver test was reported.
+-13 dB. KO4YAW's outgoing WD4U SNR? was observed as structurally complete,
+unverified, with reason `integrity_not_available`. No independent JS8Call
+receiver test was reported.
+
+A self-addressed test beginning `KO4YAW MSG ...` was encoded as plain data:
+JS8Core stripped KO4YAW as the sender prefix. It demonstrated uppercase text,
+but did not test a directed message checksum. Use a valid distinct destination
+with the operator's authorization for any further on-air directed test.
 
 ## Outstanding verification
 
