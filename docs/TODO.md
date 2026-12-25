@@ -54,8 +54,33 @@ The API loopback regression passed with the new completion delay. This
 workspace lacked CMake and ALSA/Hamlib development packages, so it used a
 previously built JS8Core archive with the pinned engine source rebuilt into
 it; the other core source and headers were compared with the pinned checkout.
-The complete CMake build and CTest suite were not run. No on-air or production
-verification of this change has been reported.
+The complete CMake build and CTest suite were not run in that workspace.
+
+## Directed assembly: KO4YAW installation and production observations
+
+On December 25, 2026, commit `253e3a7` was built in Release mode and packaged
+on KO4YAW against Hamlib 4.6.5. Package
+`js8modem_0~dev.01e46e4+dev.20261225224223_amd64.deb` was installed over
+`0~dev.01e46e4`; its version is a local development package version. The
+existing configuration was backed up, preserved and validated. The service
+started and the operator reported that it continued running. The production
+package build completed; no CTest run was reported.
+
+The journal showed ongoing audio capture, decoded frames and receive events.
+It also recorded `TX.START` at 22:48:30 UTC and `TX.END` at 22:48:43 UTC for
+the same request. These events report modem activity, not remote reception.
+
+The authenticated API observer recorded a local observation of KO4YAW's own
+single-frame `HEARTBEAT SNR -15` response to W7FAA. Its `RX.FRAME` was
+observed at 22:55:13.684 UTC, followed by `RX.INCOMPLETE` at approximately
+22:55:15.731 UTC, a 2.047-second interval. The observation was structurally
+complete, with `command_form="checksumless_command"`,
+`reason="integrity_not_available"` and unverified integrity. The command's
+reported SNR was -15 dB; the receiving modem measured -22 dB for the frame.
+This verifies the settling interval and classification for this single
+checksum-less observation only. It does not establish W7FAA received the
+response or verify a message-level checksum, multi-frame assembly or collision
+handling on air.
 
 ## Outgoing text normalization: production observations
 
@@ -79,12 +104,22 @@ with the operator's authorization for any further on-air directed test.
 
 ## Outstanding verification
 
-- [ ] Verify directed assembly on KO4YAW with actual decoder timing and, when
-  authorized, independent stations: normal messages, near-frequency collisions,
-  conflicting final and earlier slots, delayed decodes, missing slots, and
-  continued operation after ambiguous observations. Confirm two-second event
-  latency is acceptable to existing BBS and other API clients. Record any
-  conflicts arriving after the grace period and any defects separately.
+- [ ] Observe a complete multi-frame directed message on KO4YAW and inspect
+  `RX.FRAME`, `RX.BUFFER` and checksum-verified `RX.DIRECTED` events, including
+  frame order, mode, frequency, text and settling delay. Verify checksummed and
+  unverified classifications, missing slots, and delayed or out-of-order
+  decodes without reconstructing missing text. Use independent stations when
+  available and obtain authorization before additional transmissions.
+- [ ] Observe or otherwise verify near-frequency collisions, conflicting final
+  and earlier slots, and continued operation after ambiguity. Confirm an
+  affected candidate is not completed when a conflict arrives during its
+  settling interval, and that an unrelated newer candidate is not discarded.
+  Record conflicts arriving after the grace period and defects separately;
+  absence of a naturally occurring collision is not a pass.
+- [ ] Confirm the two-second receive-event delay is acceptable for the BBS
+  console, BBS-managed replies and other API clients. Record BBS-specific
+  results in the BBS testing records. The single checksum-less observation
+  above is a partial production pass, not a multi-frame or collision pass.
 
 - [ ] Verify mixed-case MSG and MSG TO: with punctuation and compound callsigns
   against an independent JS8Call receiver, including Fast and Slow as practical.
