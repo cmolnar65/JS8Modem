@@ -1,12 +1,24 @@
 # JS8Modem development handoff
 
-December 27, 2026 · `cmolnar65/JS8Modem` · `develop` · source checkpoint `88b618755efc17c0dde734b936aeca86a0a77f8a`
+December 27, 2026 · `cmolnar65/JS8Modem` · `develop` · source checkpoint `3c2616f1820cdd66ada9c9b3b35251e40`
 
 Start with the [verification backlog](TODO.md) and the [build instructions](../README.md).
 Keep JS8Core pinned at `3d9fc41150a8b0225aa2abeca8fe5957cc0def2a`.
-Coordinate BBS changes in [cm_fido on develop](https://github.com/cmolnar65/cm_fido/blob/develop/docs/development/Anything_Goes_BBS_Development_Handoff_057.md).
+Coordinate BBS changes in [cm_fido on develop](https://github.com/cmolnar65/cm_fido/blob/0.5.8/docs/development/Anything_Goes_BBS_Development_Handoff_058.md).
 
 ## What changed
+
+- At `3c2616f`, [assembly diagnostics](API.md) add optional `assembly_detail` for
+  @ALLCALL and directed YES. Replay fixtures cover QUERY CALL, QUERY MSGS and
+  YES. A header alone cannot identify a queried station. A checksum-less YES
+  can be complete. Preserve the existing API event types.
+- Anything Goes BBS 0.5.8 owns automatic replies on BBS-managed ports. Its
+  AUTO and @ALLCALL switches default on, with a configurable 30-minute
+  per-requester cooldown. Verify local operating rules and single reply
+  ownership before on-air tests. The BBS tag does not change the modem version.
+- KO4YAW reported one connection from one attempt after 44,662 seconds,
+  PTT off and zero failures in the current streak, cleanup errors or transient
+  reads. This single observation leaves long-duration verification open.
 
 - Directed assembly waits two seconds for conflicting frames before completion.
   The December 25 observation covered a single checksum-less heartbeat reply.

@@ -7,6 +7,12 @@ modify the pinned JS8Core submodule as part of JS8Modem work.
 
 ## Development candidates
 
+- [x] Add @ALLCALL and YES assembly diagnostics and offline replay cases
+  for callsign, mailbox and YES messages (`3c2616f`).
+- [ ] Compare live `assembly_detail` with BBS 0.5.8 decisions. Confirm that
+  incomplete queries stay silent and only the configured owner replies.
+  Check the per-requester cooldown and disabled AUTO behavior on each port.
+
 - [ ] Verify the directed-assembly settling and collision changes under real
   decoder timing and overlapping signals. The bounded two-second settling
   interval cannot catch later conflicts; identical nearby signals may be
