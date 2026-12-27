@@ -1,7 +1,7 @@
 # JS8Modem development TODO
 
 This inventory records candidate work and outstanding verification as of the
-December 25, 2026 handoff. Candidate enhancements are not approved requirements;
+December 27, 2026 [development handoff](HANDOFF.md). Candidate enhancements are not approved requirements;
 start work only when requested. Update this file as work is completed. Do not
 modify the pinned JS8Core submodule as part of JS8Modem work.
 
@@ -15,9 +15,13 @@ modify the pinned JS8Core submodule as part of JS8Modem work.
 - [ ] Review visibility and handling of dropped receive frames and slow API
   clients under load; determine whether additional diagnostics or recovery
   are needed.
-- [ ] Evaluate recovery and operator diagnostics for audio playback failures,
-  capture loss, rig disconnects, and PTT release failures. Preserve safe PTT
-  behavior and existing recoverable-error handling.
+- [x] Implement supervised model 2 reconnects, PTT release verification
+  and cached rig diagnostics in the API and monitor (`88b6187`).
+- [x] Integrate cached health on JS8Modem ports in the BBS radio controls,
+  RIG STATUS and Worker Status (cm_fido `5dfcd04`).
+- [ ] Review playback and capture loss recovery. Verify real hardware PTT
+  release and compare modem and BBS health during the operator's 24-hour
+  observation. Check for sustained daemon task or descriptor growth.
 - [ ] Evaluate whether runtime mode and audio-offset changes should optionally
   persist across restarts; they currently return to configuration defaults.
 - [ ] Evaluate additional security and deployment options for remote API access.
@@ -194,8 +198,10 @@ with the operator's authorization for any further on-air directed test.
   authorization in the BBS; record results in the BBS testing records.
   The package has been installed and the service restarted, but this behavior
   has not yet been reported verified.
-- [ ] Run the complete CMake build and CTest suite in a suitable environment;
-  the full suite was not run in the previous assistant workspace.
+- [x] Complete CMake builds and CTest on Debian 13 with Hamlib 4.6.2 and
+  4.6.5. Both runs passed 10/10 as recorded below.
+- [x] Install the supervised build on KO4YAW, validate the retained
+  configuration and confirm service startup. See [installation evidence](HANDOFF.md#ko4yaw-evidence).
 - [ ] Verify transmitted message text and integrity with an independent receiver.
   WB7TSQ responded to an SNR? query, and WD5EED and WB7TSQ sent possible
   matching ACKs after MSG transmissions. TX.END alone does not confirm remote
