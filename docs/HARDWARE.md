@@ -70,3 +70,38 @@ capture loss, and restrictions.
 ## Offline verification
 
 Configure with `-DJS8MODEM_BUILD_TESTS=ON`, build, and run CTest. The tests use an ALSA null PCM, Hamlib's in-process dummy model, and a simulated rig for failure and reconnection checks. They do not connect to a radio or rigctld.
+
+## Rig link recovery
+
+Model 2 uses one supervised JS8Modem helper per connection on Linux. The
+parent passes rig settings over a private socket and owns the command queue,
+connection state and retries. The helper owns the Hamlib network handle.
+A request that exceeds the deadline causes the parent to terminate and reap
+that helper before reconnecting. This also bounds a blocked TCP open.
+Other rig models continue to use Hamlib in the rig thread. The helper requires
+/proc/self/exe and glibc with posix_spawn_file_actions_addclosefrom_np (2.34+).
+
+An idle frequency or mode timeout or bus collision permits one immediate
+read retry on the same handle. During this retry the rig is offline and queued
+commands are discarded. Other failures, a second failed read, active or pending
+keying and PTT errors take the full disconnect path. Writes are never replayed.
+An outage lasting six consecutive failures enters prolonged_outage during
+the retry wait. A successful connection must remain healthy for 60 seconds
+before the failure streak resets.
+
+An application-owned unkey requires PTT readback. The client temporarily
+disables its Hamlib cache for PTT reads. The daemon and radio may still
+report their own cached or inferred state. If release fails, the modem tries
+again immediately on an open handle, then retries connection after at most
+500 ms between attempts while release is outstanding. On reconnect it sends
+PTT off and checks the result before publishing online. Each network operation
+can still take its configured timeout. **Check the transmitter locally if
+release is uncertain.** Losing a connection or killing a helper cannot
+guarantee physical unkey. Use an independent radio transmit time limit.
+
+For a local daemon, prefer loopback binding. Compare the browser monitor or
+RIG.GET_HEALTH with passive host observations such as
+`ss -Htan '( sport = :4532 )'` and
+`systemctl show rigctld-710 -p TasksCurrent -p MainPID`.
+Record both service journals and trends in descriptor counts before restarting
+a stalled daemon if safe. The modem cannot reclaim daemon-owned sockets.

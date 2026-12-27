@@ -8,9 +8,9 @@
 
 namespace js8modem {
 namespace {
-void check(int result, const char* operation) {
+void check(int result, const char* operation, bool idle_read = false) {
   if (result != RIG_OK)
-    throw std::runtime_error(std::string(operation) + ": " + rigerror(result));
+    throw RigFailure(operation, result, idle_read && (result == -RIG_BUSBUSY || result == -RIG_ETIMEOUT));
 }
 
 js8core::Mode from_mode(rmode_t mode) {
@@ -56,6 +56,7 @@ class HamlibDevice final : public RigDevice {
 
   void open() override {
     close();
+    close_error_ = 0;
     rig_ = rig_init(static_cast<rig_model_t>(config_.rig_model));
     if (!rig_) throw std::runtime_error("rig_init failed");
     try {
@@ -82,20 +83,34 @@ class HamlibDevice final : public RigDevice {
 
   void close() noexcept override {
     if (!rig_) return;
-    if (opened_) rig_close(rig_);
-    rig_cleanup(rig_);
+    if (opened_) close_error_ = rig_close(rig_);
+    const int cleanup = rig_cleanup(rig_);
+    if (!close_error_) close_error_ = cleanup;
     rig_ = nullptr;
     opened_ = false;
+  }
+
+  int close_error() const noexcept override { return close_error_; }
+
+  bool read_ptt() override {
+    ptt_t ptt = RIG_PTT_OFF;
+    // Hamlib 4.6 shares the cache timeout across fields. Restore it even on
+    // error, so checking PTT never changes frequency or mode caching.
+    const int previous = rig_get_cache_timeout_ms(rig_, HAMLIB_CACHE_PTT);
+    if (previous < 0) throw RigFailure("get PTT cache timeout", previous);
+    check(rig_set_cache_timeout_ms(rig_, HAMLIB_CACHE_PTT, 0), "disable PTT cache");
+    const int result = rig_get_ptt(rig_, RIG_VFO_CURR, &ptt);
+    check(rig_set_cache_timeout_ms(rig_, HAMLIB_CACHE_PTT, previous), "restore PTT cache");
+    check(result, "read PTT");
+    return ptt != RIG_PTT_OFF;
   }
 
   js8core::RigState read() override {
     freq_t frequency = 0;
     rmode_t mode = RIG_MODE_NONE;
     pbwidth_t width = 0;
-    ptt_t ptt = RIG_PTT_OFF;
-    check(rig_get_freq(rig_, RIG_VFO_CURR, &frequency), "read frequency");
-    check(rig_get_mode(rig_, RIG_VFO_CURR, &mode, &width), "read mode");
-    check(rig_get_ptt(rig_, RIG_VFO_CURR, &ptt), "read PTT");
+    check(rig_get_freq(rig_, RIG_VFO_CURR, &frequency), "read frequency", true);
+    check(rig_get_mode(rig_, RIG_VFO_CURR, &mode, &width), "read mode", true);
     if (!std::isfinite(frequency) || frequency <= 0 ||
         frequency > static_cast<double>(std::numeric_limits<js8core::FrequencyHz>::max()) / 2)
       throw std::runtime_error("Invalid rig frequency");
@@ -103,7 +118,7 @@ class HamlibDevice final : public RigDevice {
     state.online = true;
     state.rx_frequency = state.tx_frequency = static_cast<js8core::FrequencyHz>(frequency);
     state.mode = from_mode(mode);
-    state.ptt = ptt != RIG_PTT_OFF;
+    state.ptt = read_ptt();
     return state;
   }
 
@@ -120,6 +135,7 @@ class HamlibDevice final : public RigDevice {
  private:
   Config config_;
   RIG* rig_ = nullptr;
+  int close_error_ = 0;
   bool opened_ = false;
 };
 

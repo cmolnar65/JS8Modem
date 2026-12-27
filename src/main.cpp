@@ -38,6 +38,8 @@ js8modem::LogLevel convert_level(js8core::LogLevel level) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--network-rig-helper")
+    return js8modem::network_rig_helper();
   std::filesystem::path config_path = "/etc/js8modem/js8modem.conf";
   bool check_only = false;
 
@@ -94,9 +96,11 @@ int main(int argc, char** argv) {
         output = js8modem::make_alsa_output(config, logger, capture_ready, vox_tx_active, last_capture);
     }
     if (config.rig_enabled) {
-      rig = js8modem::make_rig_control(js8modem::make_hamlib_device(config),
+      auto device = config.rig_model == 2 ? js8modem::make_network_rig(config)
+                                          : js8modem::make_hamlib_device(config);
+      rig = js8modem::make_rig_control(std::move(device),
                                       config.rig_poll_ms, config.reconnect_ms, logger, capture_ready,
-                                      config.ptt_settle_ms);
+                                      config.ptt_settle_ms, config.rig_reconnect_max_ms);
     }
     std::unique_ptr<js8modem::ApiServer> api;
     if (config.api_enabled) {

@@ -6,6 +6,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <chrono>
+#include <algorithm>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -158,7 +159,13 @@ int main() {
     a.send_request("SUBSCRIBE", {{"events", {"RX.UNKNOWN"}}});
     require(a.read()["payload"]["code"] == "unknown_event", "unknown subscription");
     a.send_request("MODEM.GET_CAPABILITIES");
-    require(a.read()["payload"]["directed_assembly"] == true, "capabilities");
+    auto caps = a.read()["payload"];
+    require(caps["directed_assembly"] == true && std::find(caps["requests"].begin(),
+            caps["requests"].end(), "RIG.GET_HEALTH") != caps["requests"].end(), "capabilities");
+    a.send_request("RIG.GET_HEALTH");
+    auto health = a.read()["payload"];
+    require(health.at("connection_state") == "disabled" && health.at("ptt").is_null() &&
+            health.at("ptt_confirmed") == false && health.at("connection_attempts") == 0, "offline health");
     f.data = data; f.type = 3;
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
     server.publish(f);

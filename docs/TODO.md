@@ -211,3 +211,25 @@ with the operator's authorization for any further on-air directed test.
 
 The shared Anything Goes BBS JS8 Console receive display was reported verified.
 Its detailed testing status belongs in the current BBS checklist and handoff.
+
+## Hamlib recovery and diagnostics
+
+Implemented supervised model 2 operations, bounded reconnect backoff,
+idle telemetry retry, release verification and cached health in the API
+and monitor. The broader audio and live hardware recovery review remains open.
+
+Offline verification on Debian 13 with JS8Core v2.0.0 and
+JS8MODEM_BUILD_TESTS=ON passed all 10 CTest cases with Hamlib 4.6.2
+and again with source-built 4.6.5. The timeout test uses a silent local TCP
+listener and checks repeated child cleanup. Simulation covers extended
+outage, capped retry, failed cleanup, idle retry, unconfirmed release,
+failed reopen and recovery without key replay. The dummy model needs
+ptt_type=RIG for actual readback with the client cache bypassed.
+
+A separate loopback run against Hamlib 4.6.5 rigctld model 1 with -P RIG,
+audio and TX disabled, verified 25 cached health requests without new
+attempts, monitor snapshot, unknown PTT on daemon loss and successful
+reconnect after daemon replacement. The dummy without simulated PTT
+returned -11 during earlier checks. Monitor JavaScript passed node --check.
+Live browser rendering, real radio PTT, long-duration resource behavior
+and the original daemon stall trigger remain unverified.

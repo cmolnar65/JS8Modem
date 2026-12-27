@@ -5,6 +5,7 @@
 int main() {
   js8modem::Config config;
   config.rig_model = 1;  // Hamlib's in-process dummy model.
+  config.rig_options["ptt_type"] = "RIG";  // Require real dummy readback instead of the write cache.
   config.rig_port = "/dev/null";
   auto device = js8modem::make_hamlib_device(config);
   device->open();

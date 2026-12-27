@@ -1,6 +1,7 @@
 #include "js8modem/hardware.hpp"
 
 #include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -14,7 +15,9 @@ namespace {
 struct Simulation {
   std::mutex mutex;
   js8core::RigState state{true, 14078000, 14078000, js8core::Mode::USB, js8core::Split::Off, false};
-  int opens = 0, reads = 0;
+  int opens = 0, reads = 0, failures = 0, temporary = 0, cleanup_code = 0;
+  bool stuck = false, opened = false;
+  std::vector<std::int64_t> attempts;
   bool fail_open = true, fail_read = false, delay_key_confirmation = false;
   std::vector<bool> keys;
 };
@@ -24,12 +27,23 @@ class FakeRig final : public js8modem::RigDevice {
   void open() override {
     std::lock_guard lock(sim_.mutex);
     ++sim_.opens;
+    sim_.attempts.push_back(js8modem::capture_clock_ms());
+    if (sim_.failures > 0) {
+      --sim_.failures;
+      throw js8modem::RigFailure("open rig", -6);
+    }
     if (std::exchange(sim_.fail_open, false)) throw std::runtime_error("simulated open failure");
+    sim_.opened = true;
   }
-  void close() noexcept override {}
+  void close() noexcept override { std::lock_guard lock(sim_.mutex); sim_.opened = false; }
+  int close_error() const noexcept override { return sim_.cleanup_code; }
   js8core::RigState read() override {
     std::lock_guard lock(sim_.mutex);
     ++sim_.reads;
+    if (sim_.temporary > 0) {
+      --sim_.temporary;
+      throw js8modem::RigFailure("read mode", -5, true);
+    }
     if (std::exchange(sim_.fail_read, false)) throw std::runtime_error("simulated disconnect");
     return sim_.state;
   }
@@ -43,7 +57,8 @@ class FakeRig final : public js8modem::RigDevice {
   }
   void set_ptt(bool on) override {
     std::lock_guard lock(sim_.mutex);
-    if (!on || !sim_.delay_key_confirmation) sim_.state.ptt = on;
+    if (!sim_.opened) std::terminate();
+    if ((!on && !sim_.stuck) || (on && !sim_.delay_key_confirmation)) sim_.state.ptt = on;
     sim_.keys.push_back(on);
   }
  private:
@@ -155,4 +170,44 @@ int main() {
   capture->store(true);
   await([&] { return second_snapshot().ptt; });
   rig2->stop();
+
+  Simulation outage;
+  outage.fail_open = false;
+  outage.failures = 6;
+  outage.cleanup_code = -6;
+  auto recovering = js8modem::make_rig_control(std::make_unique<FakeRig>(outage), 15, 20,
+                                               logger, {}, 0, 80);
+  recovering->start({}, {});
+  await([&] { return recovering->health().state == "prolonged_outage"; });
+  auto health = recovering->health();
+  if (health.attempts != 6 || health.cleanup_errors != 6 || health.error_code != -6 ||
+      health.online || !health.retry_at) throw std::runtime_error("outage diagnostics");
+  recovering->apply(key, 1);
+  await([&] { return recovering->health().online; });
+  {
+    std::lock_guard lock(outage.mutex);
+    if (!outage.keys.empty() || outage.opens != 7) throw std::runtime_error("offline key replay");
+    for (int i = 1; i <= 6; ++i)
+      if (outage.attempts[i] - outage.attempts[i-1] < std::min(80, 20 << (i-1)) - 1)
+        throw std::runtime_error("backoff too short");
+    outage.temporary = 1;
+  }
+  await([&] { auto h = recovering->health(); return h.online && h.transient_reads == 1; });
+  if (recovering->health().attempts != 7) throw std::runtime_error("transient caused churn");
+  recovering->apply(key, 2);
+  await([&] { return recovering->snapshot().ptt; });
+  {
+    std::lock_guard lock(outage.mutex);
+    outage.stuck = true;
+    outage.failures = 1;
+  }
+  recovering->apply(unkey, 3);
+  await([&] { auto h = recovering->health(); return h.release_pending && h.attempts >= 8; });
+  {
+    std::lock_guard lock(outage.mutex);
+    outage.stuck = false;
+  }
+  await([&] { auto h = recovering->health(); return h.online && !h.release_pending && !h.ptt; });
+  recovering->stop();
+  if (recovering->health().state != "stopped") throw std::runtime_error("shutdown diagnostics");
 }

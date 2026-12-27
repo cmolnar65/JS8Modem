@@ -1,5 +1,6 @@
 #include "js8modem/browser_monitor.hpp"
 #include "js8modem/api_server.hpp"
+#include "rig_health.hpp"
 #include "js8modem/directed_assembler.hpp"
 #include "js8modem/receive_events.hpp"
 #include "monitor_page.hpp"
@@ -89,7 +90,7 @@ struct BrowserMonitor::Impl {
     json frequency = nullptr;
     if (rig) { const auto state = rig->snapshot(); if (state.online) frequency = state.rx_frequency; }
     return json{{"traffic", traffic}, {"logs", logs}, {"spectrum", spec},
-                {"rig_frequency_hz", frequency}, {"tx_ptt_mode", config.tx_ptt_mode},
+                {"rig_health", rig_health(rig)}, {"rig_frequency_hz", frequency}, {"tx_ptt_mode", config.tx_ptt_mode},
                 {"configured_frequency_hz", config.tx_ptt_mode == "vox" && config.vox_frequency_hz ? json(config.vox_frequency_hz) : json(nullptr)},
                 {"tx_offset_hz", api ? api->tx_offset() : config.tx_audio_frequency_hz}}.dump();
   }

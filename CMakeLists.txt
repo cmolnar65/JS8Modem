@@ -66,9 +66,9 @@ else()
   target_link_libraries(js8modem_hamlib INTERFACE PkgConfig::HAMLIB)
 endif()
 
-add_library(js8modem_hardware STATIC src/alsa_audio.cpp src/hamlib_device.cpp src/rig_control.cpp)
+add_library(js8modem_hardware STATIC src/alsa_audio.cpp src/hamlib_device.cpp src/network_rig.cpp src/rig_control.cpp)
 target_link_libraries(js8modem_hardware PUBLIC js8modem_support js8core::js8core
-  PRIVATE PkgConfig::ALSA js8modem_hamlib)
+  PRIVATE PkgConfig::ALSA js8modem_hamlib nlohmann_json::nlohmann_json)
 
 add_library(js8modem_api STATIC src/api_server.cpp src/receive_events.cpp src/directed_assembler.cpp src/tx_text.cpp)
 target_link_libraries(js8modem_api PUBLIC js8modem_support js8core::js8core nlohmann_json::nlohmann_json
@@ -94,6 +94,10 @@ if(JS8MODEM_BUILD_TESTS)
   add_executable(js8modem-hamlib-test tests/hamlib_dummy_test.cpp)
   target_link_libraries(js8modem-hamlib-test PRIVATE js8modem_hardware)
   add_test(NAME hamlib-dummy COMMAND js8modem-hamlib-test)
+  add_executable(js8modem-network-test tests/network_test.cpp)
+  target_link_libraries(js8modem-network-test PRIVATE js8modem_hardware)
+  add_test(NAME rig-network-timeout COMMAND js8modem-network-test)
+  set_tests_properties(rig-network-timeout PROPERTIES TIMEOUT 8)
   add_executable(js8modem-rig-test tests/rig_test.cpp)
   target_link_libraries(js8modem-rig-test PRIVATE js8modem_hardware)
   add_test(NAME rig-simulation COMMAND js8modem-rig-test)

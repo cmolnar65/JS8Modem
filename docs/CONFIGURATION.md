@@ -19,6 +19,8 @@ The format is one `key=value` per line. Blank lines and lines beginning with `#`
 | rig_option.NAME | omitted | Hamlib configuration token and value |
 | rig_poll_ms | 1000 | 100 through 60000 |
 | reconnect_ms | 5000 | 500 through 300000 |
+| rig_reconnect_max_ms | 120000 | 500 through 600000, effective minimum is reconnect_ms |
+| rig_network_timeout_ms | 10000 | 500 through 60000 per model 2 helper request, including open and close |
 | ptt_settle_ms | 250 | 0 through 5000 milliseconds after PTT confirms on, before TX readiness is reported |
 | api_enabled | false | true, false |
 | api_bind | required when enabled | Numeric IPv4 address of the listening interface |
@@ -138,3 +140,11 @@ spectrum and does not account for LSB or other rig modes. Frame and log history
 is bounded and can drop under load or while a browser is paused. Browser logs
 follow `log_level`; use `log_level=debug` for debug messages. The monitor does
 not read historical journal entries.
+
+Rig reconnect waits start at `reconnect_ms` and double up to the maximum,
+including a one-minute step when crossing that threshold. Defaults give
+5, 10, 20, 40, 60 and 120 seconds. Pending PTT release bypasses this backoff.
+Audio capture continues to use the fixed reconnect interval. Existing
+configuration files may omit both new keys. Allow enough network time for
+the whole rig handshake or a combined frequency, mode and PTT poll.
+See HARDWARE.md for recovery behavior and safety limits.

@@ -1,4 +1,5 @@
 #include "js8modem/api_server.hpp"
+#include "rig_health.hpp"
 #include "js8modem/tx_text.hpp"
 #include "js8modem/receive_events.hpp"
 #include "js8modem/directed_assembler.hpp"
@@ -328,7 +329,7 @@ struct ApiServer::Impl {
         enqueue(c, envelope("RESPONSE", id, {
           {"api_versions", {1}}, {"events", topics},
           {"requests", {"AUTH", "PING", "SUBSCRIBE", "UNSUBSCRIBE", "MODEM.GET_CAPABILITIES", "MODEM.GET_STATUS",
-            "TX.SEND", "TX.CANCEL", "TX.GET_STATUS", "RIG.GET_STATUS", "RIG.GET_FREQ", "RIG.SET_FREQ",
+            "TX.SEND", "TX.CANCEL", "TX.GET_STATUS", "RIG.GET_HEALTH", "RIG.GET_STATUS", "RIG.GET_FREQ", "RIG.SET_FREQ",
             "MODE.GET_SPEED", "MODE.SET_SPEED", "MODEM.GET_OFFSET", "MODEM.SET_OFFSET",
             "STATION.GET_CALLSIGN", "STATION.GET_GRID"}},
           {"directed_assembly", true}, {"transmission", config.tx_enabled}, {"tx_ptt_mode", config.tx_ptt_mode},
@@ -373,6 +374,8 @@ struct ApiServer::Impl {
           }
         }
         enqueue(c, envelope("RESPONSE", id, status));
+      } else if (type == "RIG.GET_HEALTH") {
+        enqueue(c, envelope("RESPONSE", id, rig_health(rig)));
       } else if (type == "RIG.GET_STATUS" || type == "RIG.GET_FREQ") {
         const auto state = rig ? rig->snapshot() : js8core::RigState{};
         if (config.tx_ptt_mode == "vox") {

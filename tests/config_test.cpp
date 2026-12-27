@@ -28,6 +28,7 @@ int main(int argc, char** argv) {
                                  "log_level=info\nlog_level=debug",
                                  "sample_rate_hz=12000\nsample_rate_hz=24000",
                                  "audio_enabled=true", "rig_enabled=true", "rig_poll_ms=0",
+                                 "rig_reconnect_max_ms=499", "rig_network_timeout_ms=60001",
                                  "audio_enabled=yes", "reconnect_ms=1", "api_port=0", "api_bind=localhost",
                                  "api_enabled=true\napi_bind=0.0.0.0\napi_port=18082", "api_enabled=true", "api_token=short"}) {
       write(invalid);

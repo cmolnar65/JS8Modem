@@ -39,6 +39,7 @@ The `id` may be a string, integer or null. Events have a null ID.
 | TX.SEND | See below | Queue a message using a correlation `request_id` |
 | TX.CANCEL | `{"request_id":"..."}` | Cancel a queued or active request |
 | TX.GET_STATUS | `{}` | Instance and consistent managed TX workload snapshot |
+| RIG.GET_HEALTH | `{}` | Cached rig connection, retry, error and PTT diagnostics |
 | RIG.GET_STATUS | `{}` | Latest online state, frequencies, mode and PTT state |
 | RIG.GET_FREQ | `{}` | Latest receive frequency |
 | RIG.SET_FREQ | `{"frequency_hz":7078000}` | Queue a rig frequency change |
@@ -334,3 +335,27 @@ credentials, or tokens are included in this status.
 The optional read-only browser monitor is a separate HTTP listener, not an
 extension of this JSON TCP protocol. Its network allowlist and operational
 limits are documented in [configuration](CONFIGURATION.md#browser-monitor).
+
+## Rig health
+
+`RIG.GET_HEALTH` takes an empty object and returns a cached snapshot without
+contacting the rig. It is advertised in MODEM.GET_CAPABILITIES. The monitor
+uses the same object under `rig_health` in its snapshot.
+
+- `connection_state` is disabled, connecting, connected, offline, retry_wait,
+  prolonged_outage, release_pending or stopped. Check `release_pending` even
+  while connecting. `online` indicates a valid published rig state.
+- `connection_attempts`, `successful_connections`, `transient_reads` and
+  `cleanup_errors` count events during adapter lifetime. A connection needs
+  a successful first poll. `consecutive_failures` resets after stable recovery.
+- `connection_age_ms`, `last_attempt_age_ms`, `last_successful_poll_age_ms`,
+  `last_error_age_ms` and `next_retry_ms` use monotonic time and are null
+  when unavailable. Retry time excludes any operation still in progress.
+- `last_error` retains the last failure description after recovery. It starts
+  null. `last_error_code` is a negative Hamlib result, positive system error,
+  or zero when unspecified. `last_error_duration_ms` measures the failed
+  operation (a full read can include frequency, mode and PTT).
+- `ptt` is null when `ptt_confirmed` is false, including VOX, offline and
+  pending confirmation. This is the last reported state. Check poll age
+  before using it. Physical release and message delivery require independent
+  verification. Client TX recovery policy remains with the BBS.
