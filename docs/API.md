@@ -159,6 +159,23 @@ is not used for missing or mismatched required checksums or incomplete
 assembly. It describes decoded frame structure, not proof of sender identity
 or protection against undetected corruption.
 
+For `@ALLCALL` destinations and directed `YES` responses, the optional
+`assembly_detail` field provides more context alongside the existing reason.
+
+| Detail | Interpretation |
+| --- | --- |
+| `header_only` | Assembly stopped before a body was recovered. Check the reason for timeout, conflict or missing slots. |
+| `partial_body` | Assembly stopped after part of the body arrived. |
+| `complete_without_crc` | The command has no applicable message checksum. A complete `YES -10 (27M)` can have this status. |
+| `bad_crc` / `missing_crc` | A required checksum failed or was unavailable. |
+| `bare_query_msgs` | Final mailbox inquiry header with no body. See the structural checks below. |
+
+A complete `@ALLCALL QUERY CALL W1ABC?` uses command 13 and a 16-bit
+checksum. A header alone cannot identify the target. Clients must never
+infer it from later stations' replies. The modem does not initiate replies.
+The client owns participation, cooldowns and mailbox policy. These fields
+are diagnostic only and do not change the v1 event types.
+
 Resolved destinations may be station callsigns, built-in JS8 groups, or
 valid custom group names. This is address validation only: group membership,
 authorization and responses are client application policy.

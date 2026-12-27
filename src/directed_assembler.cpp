@@ -95,6 +95,14 @@ ReceiveEvent incomplete(const Buffer& b, const std::string& reason, bool complet
   auto data = describe(b);
   data.update({{"reason", reason}, {"structurally_complete", complete},
                {"integrity", {{"status", "unverified"}, {"verified", false}}}});
+  // Keep the v1 reason and integrity contract. A complete YES has no
+  // message checksum, while a lost QUERY CALL continuation is unusable.
+  if (b.destination == "@ALLCALL" || b.command_id == 27) {
+    if (!complete) data["assembly_detail"] = b.text.empty() ? "header_only" : "partial_body";
+    else if (reason == "integrity_not_available") data["assembly_detail"] = "complete_without_crc";
+    else if (reason == "checksum_mismatch") data["assembly_detail"] = "bad_crc";
+    else if (reason == "missing_checksum") data["assembly_detail"] = "missing_crc";
+  }
   return {"RX.INCOMPLETE", std::move(data)};
 }
 ReceiveEvent progress(const Buffer& b) {
@@ -132,6 +140,7 @@ ReceiveEvent finish(Buffer& b) {
       header_final && no_data && b.text.empty() && b.command_argument.empty()) {
     auto result = incomplete(b, "missing_checksum", true);
     result.second["command_form"] = "bare_query_msgs";
+    if (b.destination == "@ALLCALL") result.second["assembly_detail"] = "bare_query_msgs";
     return result;
   }
   const int checksum_bits = vc::is_command_checksummed(b.command);

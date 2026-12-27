@@ -81,6 +81,48 @@ std::string data_text(const Frames& frames) {
 
 int main() {
   try {
+    // Packed JS8Core fixtures shared with the BBS adapter replay. They are
+    // synthetic, so no recorded station audio or receiver clock is required.
+    const Frames query{{"VlQm5+GGOqq0", 1}, {"Yo9-SRB+7s++", 2}};
+    for (int mode : {0, 1, 4}) {
+      DirectedAssembler a;
+      auto events = run(a, query, midnight, mode);
+      auto* result = find(events, "RX.DIRECTED");
+      require(result && result->at("source") == "N6GRG" && result->at("destination") == "@ALLCALL" &&
+              result->at("command_id") == 13 && result->at("text") == "W1ABC?" &&
+              result->at("integrity").at("checksum_bits") == 16, "verified ALLCALL QUERY CALL");
+    }
+    {
+      DirectedAssembler a;
+      run(a, {query.front()});
+      auto events = a.expire(midnight + 120000);
+      auto* lost = find(events, "RX.INCOMPLETE");
+      require(lost && lost->at("reason") == "timeout" && lost->at("assembly_detail") == "header_only" &&
+              !find(events, "RX.DIRECTED"), "missing ALLCALL target stays incomplete");
+    }
+    {
+      DirectedAssembler a;
+      int used = 0;
+      auto events = run(a, {query.front(), {vc::pack_data_message("W1ABC? AAA", &used), 2}});
+      auto* bad = find(events, "RX.INCOMPLETE");
+      require(bad && bad->at("assembly_detail") == "bad_crc" && !find(events, "RX.DIRECTED"),
+              "wrong QUERY CALL checksum never completes");
+    }
+    {
+      DirectedAssembler a;
+      auto events = run(a, {{"VlQm5+GGOqm0", 3}});
+      auto* bare = find(events, "RX.INCOMPLETE");
+      require(bare && bare->at("assembly_detail") == "bare_query_msgs" &&
+              bare->at("command_id") == 12 && !find(events, "RX.DIRECTED"), "header-only mailbox discovery");
+    }
+    for (auto [packed, body] : std::vector<std::pair<std::string, std::string>>{
+            {"wyD8isATb6V+", "-10 (27M)"}, {"gw2lEqY92k0I", "MSG ID 123 +2"}}) {
+      DirectedAssembler a;
+      auto events = run(a, {{"Vk6DY-zh0Ni0", 1}, {packed, 2}});
+      auto* yes = find(events, "RX.INCOMPLETE");
+      require(yes && yes->at("text") == body && yes->at("assembly_detail") == "complete_without_crc" &&
+              yes->at("command_id") == 27 && !find(events, "RX.DIRECTED"), "complete YES without CRC");
+    }
     // Exercise the same normalized inputs and frame builder as the TX worker.
     const std::string mixed = "WD5EED MSG Merry Christmas! 73, Chris KO4YAW";
     const std::string upper = "WD5EED MSG MERRY CHRISTMAS! 73, CHRIS KO4YAW";
